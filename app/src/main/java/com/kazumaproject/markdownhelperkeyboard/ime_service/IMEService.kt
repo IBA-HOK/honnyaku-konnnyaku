@@ -1381,6 +1381,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         prelaunchedCoreQuery.getAndSet(null)?.deferred?.cancel()
     }
     private val runtimeInputPreferenceKeys = setOf(
+        "live_conversion_preference",
         AppPreference.LIVE_CONVERSION_CANDIDATE_YOMI_SIZE_KEY,
         AppPreference.INLINE_SUGGESTION_ENABLED_KEY,
         AppPreference.QWERTY_ENGLISH_JAPANESE_KEY_LABELS_KEY,
@@ -4018,7 +4019,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         selEnd: Int,
         editorOverride: EditText? = null,
     ) {
-        if (tapCorrectionBar == null || !isInputViewActive || isPrivateMode ||
+        if (isLiveConversionEnable != true || tapCorrectionBar == null || !isInputViewActive || isPrivateMode ||
             currentInputType.isPassword() || dictionaryInputConnection != null || keyboardTrialTarget != null ||
             selStart != selEnd || selStart < 0
         ) {
@@ -4085,8 +4086,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         .filter { it.isNotEmpty() && it != span.word }
                         .take(12)
                 }
-                if (!isInputViewActive || isPrivateMode || currentInputType.isPassword() ||
-                    (editorOverride != null && translationInputEditor !== editorOverride)
+                if (isLiveConversionEnable != true || !isInputViewActive || isPrivateMode ||
+                    currentInputType.isPassword() || (editorOverride != null && translationInputEditor !== editorOverride)
                 ) return@launch
                 if (candidates.isEmpty()) {
                     dismissTapCorrectionBar()
@@ -7190,6 +7191,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun syncRuntimeInputPreferences() {
         assertMainThread("syncRuntimeInputPreferences")
 
+        applyLiveConversionMode(appPreference.live_conversion_preference == true)
         val readingTextSize = appPreference.live_conversion_candidate_yomi_size.toFloat()
         (listOfNotNull(suggestionAdapter, suggestionAdapterFull) + splitInputs.values.map { it.adapter })
             .forEach { it.setCandidateYomiTextSize(readingTextSize) }
@@ -29851,12 +29853,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             presentation = presentation,
             candidateTabHeightPx = candidateTabHeightPx
         )
-        val dockedCandidateChromeHeight = if (voiceBarActive && !floatingCandidateSurfaceActive) {
-            voiceBarHeightPx
-        } else {
-            0
+        val dockedCandidateChromeHeight = when {
+            floatingCandidateSurfaceActive -> 0
+            voiceBarActive -> voiceBarHeightPx
+            isLiveConversionEnable == true -> 0
+            else -> resolveDockedCandidateChromeHeightPx(
+                presentation = presentation,
+                candidateTabHeightPx = candidateTabHeightPx,
+                shortcutToolbarHeightPx = shortcutToolbarHeightPx()
+            )
         }
-        val candidateAreaHeight = 0
+        val candidateAreaHeight = when {
+            floatingCandidateSurfaceActive -> 0
+            voiceBarActive && !candidatesShown -> 0
+            isLiveConversionEnable == true -> 0
+            else -> applicationContext.dpToPx(candidateStripHeightDp)
+        }
         val heightPx = geometryHeight(activeGeometryView, geometry, baseHeightPx, candidateAreaHeight + dockedCandidateChromeHeight)
         val baseKeyboardHeight = heightPx + candidateAreaHeight
         val contentKeyboardHeight = if (floatingCandidateSurfaceActive) {
@@ -29878,7 +29890,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
         val independentToolbarEnabled = shortcutTollbarVisibility == true &&
             shortcutToolbarIntegratedInSuggestion != true
-        val reserveCandidateDrawingSpace = false
+        val reserveCandidateDrawingSpace = isLiveConversionEnable != true &&
+            !isSymbol && !floatingCandidateSurfaceActive &&
+            isKeyboardFloatingMode != true &&
+            physicalKeyboardEnable.replayCache.firstOrNull() != true && !isFullscreenMode &&
+            (stabilizeCandidateStripHeightPreference || presentation.showIndependentShortcutToolbar ||
+                presentation.reserveIndependentShortcutToolbarSpace)
         val transparentContainerHeight = if (reserveCandidateDrawingSpace) {
             maxOf(
                 resolveDockedCandidateContainerHeightPx(
@@ -33939,24 +33956,59 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun toggleLiveConversionFromShortcut() {
         val next = isLiveConversionEnable != true
         appPreference.live_conversion_preference = next
+        applyLiveConversionMode(next)
+    }
+
+    private fun applyLiveConversionMode(next: Boolean) {
+        if (isLiveConversionEnable == next) return
         isLiveConversionEnable = next
-        val request = candidateRefreshRequests.value
-        if (!next && deferredLiveComposingInput == request.input && canShowPendingToolbar(request)) {
-            // The in-flight live query no longer owns the editor. Show the deferred reading
-            // now and refresh the list without letting a late preview overwrite that reading.
-            candidateRequestTracker.invalidate()
-            applyRawComposingFallback(request.input)
-            if (candidateRefreshCoordinator.isCurrent(request) && inputString.value == request.input) {
-                requestCandidateRefresh(CandidateShowFlag.Updating, request.input)
+        lastAppliedUpdatingLayoutKey = null
+        if (!next) {
+            dismissTapCorrectionBar()
+            val request = candidateRefreshRequests.value
+            val reading = inputString.value
+            val pendingLiveReading = deferredLiveComposingInput == request.input && canShowPendingToolbar(request)
+            val displayedLiveReading = liveConversionDisplay?.reading == reading &&
+                reading.isNotEmpty() && !isHenkan.get() && suggestionClickNum == 0
+            if (isInputViewActive && (pendingLiveReading || displayedLiveReading)) {
+                // Restore the reading, not the automatically converted preview, and
+                // let the normal candidate pipeline own subsequent manual conversion.
+                candidateRequestTracker.invalidate()
+                applyRawComposingFallback(reading)
+                if (candidateRefreshCoordinator.isCurrent(request) && inputString.value == reading) {
+                    requestCandidateRefresh(CandidateShowFlag.Updating, reading)
+                }
             }
         }
-        val shouldShowLiveConversionCandidateYomi =
-            next && showLiveConversionCandidateYomi
-        listOfNotNull(suggestionAdapter, suggestionAdapterFull).forEach { adapter ->
-            adapter.setShowCandidateYomiForLiveConversion(shouldShowLiveConversionCandidateYomi)
-        }
+        val shouldShowLiveConversionCandidateYomi = next && showLiveConversionCandidateYomi
+        (listOfNotNull(suggestionAdapter, suggestionAdapterFull) + splitInputs.values.map { it.adapter })
+            .forEach { it.setShowCandidateYomiForLiveConversion(shouldShowLiveConversionCandidateYomi) }
+        if (!isInputViewActive) return
         updateShortcutActiveStates()
         refreshCandidateStripContent()
+        if (isKeyboardFloatingMode != true) {
+            mainLayoutBinding?.let { updateKeyboardLayout(it, addCandidateTabHeight = shortcutToolbarHiddenForCandidates) }
+        }
+        if (usesEditorEnterPresentation()) {
+            mainLayoutBinding?.let(::setDrawableToEnterKeyCorrespondingToImeOptions)
+            floatingKeyboardBinding?.let(::setDrawableToEnterKeyCorrespondingToImeOptionsFloating)
+            setSumireKeyboardEnterKey(editorEnterKeyStateIndex())
+        } else {
+            val reading = inputString.value
+            mainLayoutBinding?.let { updateUIinHenkan(it, reading) }
+            floatingKeyboardBinding?.let { updateUIinHenkanFloating(it, reading) }
+            setSumireKeyboardEnterKey(5)
+        }
+        if (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY ||
+            qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji
+        ) {
+            val japanese = currentInputModeForSession == InputMode.ModeJapanese
+            val (spaceLabel, enterLabel) = currentQwertySpaceAndEnterLabels(japanese)
+            updateQwertyOnActiveSurface {
+                setSpaceKeyText(spaceLabel)
+                setReturnKeyText(enterLabel)
+            }
+        }
     }
 
     private fun toggleLearningPauseFromShortcut() {
@@ -34538,8 +34590,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             voiceBarActive = voiceBarActive,
             hasActiveVoiceBarCandidates = hasVoiceBarCandidates,
         )
-        val showMainSuggestionRow = false
-        val showFloatingSuggestionRow = false
+        val showMainSuggestionRow = isLiveConversionEnable != true && shouldShowSuggestionRecyclerView(
+            symbolKeyboardShown = keyboardSymbolViewState.value.isShown,
+            voiceBarActive = voiceBarActive,
+            hasActiveVoiceBarCandidates = hasVoiceBarCandidates,
+        )
+        val showFloatingSuggestionRow = isLiveConversionEnable != true && shouldShowSuggestionRecyclerView(
+            symbolKeyboardShown = false,
+            voiceBarActive = voiceBarActive,
+            hasActiveVoiceBarCandidates = hasVoiceBarCandidates,
+        )
         if (hideForVoiceBar && !_suggestionViewStatus.value) {
             _suggestionViewStatus.value = true
         }
@@ -34603,8 +34663,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val mainView = mainLayoutBinding ?: return
         val voiceBarActive = isSystemVoiceBarActive()
         applyCandidateStripOffset(mainView, presentation)
-        mainView.candidateTabLayout.isVisible = false
-        mainView.shortcutToolbarRecyclerview.isVisible = false
+        val manualConversion = isLiveConversionEnable != true
+        mainView.candidateTabLayout.isVisible = manualConversion && !voiceBarActive && presentation.showCandidateTab
+        if (manualConversion && presentation.resetCandidateTabSelection) {
+            val tab = mainView.candidateTabLayout.getTabAt(0)
+            mainView.candidateTabLayout.selectTab(tab)
+        }
+        mainView.shortcutToolbarRecyclerview.isVisible =
+            manualConversion && !voiceBarActive && presentation.showIndependentShortcutToolbar
         syncVoiceBarSuggestionVisibility()
         candidateSurfaceHost?.let { host ->
             host.setPanelBackgroundAlpha(if (isGlassThemeEnabled()) 0 else 255)
@@ -41163,7 +41229,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
     }
 
-    private fun usesEditorEnterPresentation(): Boolean = true
+    private fun usesEditorEnterPresentation(): Boolean =
+        isLiveConversionEnable == true ||
+            (inputString.value.isEmpty() && stringInTail.get().isEmpty() && !isHenkan.get())
 
     private fun defaultTypeNullUsesEditorEnter(): Boolean =
         EditorEnterPolicy.usesEditorActionForDefaultTypeNull(
@@ -42011,6 +42079,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 confirmNonEmptyInput(suggestions, insertString, currentTenkeyInputMode(mainView))
             }
         }
+        if (isLiveConversionEnable != true) return
         if (translationBar?.isDirectTranslationActive == true) {
             translationBar?.commitDirectTranslationAndRun { sendRealEditorEnter() }
         } else {
@@ -42030,7 +42099,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 confirmNonEmptyInput(suggestions, insertString, currentFloatingKanaInputMode(floatingKeyboardLayoutBinding))
             }
         }
-        setEnterKeyPress()
+        if (isLiveConversionEnable == true) setEnterKeyPress()
     }
 
     private fun confirmNonEmptyInput(
