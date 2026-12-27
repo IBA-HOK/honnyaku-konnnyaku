@@ -3941,7 +3941,39 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun refreshTranslationBar() {
-        translationBar?.showForEditor(translationEditor() != null)
+        val bar = translationBar ?: return
+        try {
+            bar.showForEditor(translationEditor() != null)
+        } catch (error: RuntimeException) {
+            detachFailedTranslationBar(bar, error)
+        }
+    }
+
+    private fun hideTranslationBar() {
+        dismissTapCorrectionBar()
+        val bar = translationBar ?: return
+        try {
+            bar.showForEditor(false)
+        } catch (error: RuntimeException) {
+            detachFailedTranslationBar(bar, error)
+        }
+    }
+
+    /** Optional translation UI must not prevent the ordinary IME from opening. */
+    private fun detachFailedTranslationBar(bar: TranslationBar, error: RuntimeException) {
+        Timber.e(error, "Translation bar failed; restoring normal keyboard input")
+        translationBar = null
+        bar.dispose()
+        runCatching { translationInputConnection?.closeConnection() }
+        translationInputConnection = null
+        translationInputEditor = null
+        translationEditorInfo = null
+        translationHeight = 0
+        editorMutationRevision.advance()
+        runCatching { (bar.parent as? ViewGroup)?.removeView(bar) }
+            .onFailure { Timber.e(it, "Unable to detach translation bar") }
+        runCatching { updateTopBarsLayout() }
+            .onFailure { Timber.e(it, "Unable to reset translation bar layout") }
     }
 
     private fun updateTopBarsLayout() {
@@ -3964,7 +3996,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun dismissTapCorrectionBar() {
         tapCorrectionJob?.cancel()
         tapCorrectionJob = null
-        tapCorrectionBar?.hide()
+        val bar = tapCorrectionBar ?: return
+        try {
+            bar.hide()
+        } catch (error: RuntimeException) {
+            Timber.e(error, "Word correction bar failed; restoring normal keyboard input")
+            tapCorrectionBar = null
+            tapCorrectionHeight = 0
+            runCatching { (bar.parent as? ViewGroup)?.removeView(bar) }
+            runCatching { updateTopBarsLayout() }
+        }
     }
 
     private fun noteImeMutationForTapCorrection() {
@@ -3977,7 +4018,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         selEnd: Int,
         editorOverride: EditText? = null,
     ) {
-        if (selStart != selEnd || selStart < 0) {
+        if (tapCorrectionBar == null || !isInputViewActive || isPrivateMode ||
+            currentInputType.isPassword() || dictionaryInputConnection != null || keyboardTrialTarget != null ||
+            selStart != selEnd || selStart < 0
+        ) {
             dismissTapCorrectionBar()
             return
         }
@@ -3995,9 +4039,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 text.substring(pos, (pos + 32).coerceAtMost(text.length))
         } else {
             val conn = currentInputConnection ?: return
-            val b = conn.getTextBeforeCursor(32, 0)?.toString().orEmpty()
-            val a = conn.getTextAfterCursor(32, 0)?.toString().orEmpty()
-            b to a
+            try {
+                val b = conn.getTextBeforeCursor(32, 0)?.toString().orEmpty()
+                val a = conn.getTextAfterCursor(32, 0)?.toString().orEmpty()
+                b to a
+            } catch (error: RuntimeException) {
+                Timber.w(error, "Unable to read the tapped word")
+                dismissTapCorrectionBar()
+                return
+            }
         }
         val span = TapWordExtractor.extractAroundCursor(before, after)
         if (span == null) {
@@ -4007,18 +4057,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         tapCorrectionJob?.cancel()
         tapCorrectionJob = scope.launch {
             delay(120)
-            val candidates = withContext(Dispatchers.Default) {
-                val engine = awaitKanaKanjiEngineOrNull() ?: return@withContext emptyList<String>()
-                val reading = when {
-                    TapWordExtractor.isPureHiragana(span.word) -> span.word
-                    span.word.all { it in 'ァ'..'ヺ' || it == 'ー' } ->
-                        TapWordExtractor.katakanaToHiragana(span.word)
-                    else -> runCatching {
-                        engine.estimateReadingFromSurface(span.word, userDictionaryRepository)?.reading
-                    }.getOrNull()
-                }?.takeIf { it.isNotEmpty() } ?: return@withContext emptyList<String>()
+            try {
+                val candidates = withContext(Dispatchers.Default) {
+                    val engine = awaitKanaKanjiEngineOrNull() ?: return@withContext emptyList<String>()
+                    val reading = when {
+                        TapWordExtractor.isPureHiragana(span.word) -> span.word
+                        span.word.all { it in 'ァ'..'ヺ' || it == 'ー' } ->
+                            TapWordExtractor.katakanaToHiragana(span.word)
+                        else -> engine.estimateReadingFromSurface(span.word, userDictionaryRepository)?.reading
+                    }?.takeIf { it.isNotEmpty() } ?: return@withContext emptyList<String>()
 
-                runCatching {
                     awaitSystemUserDictionaryLoad()
                     engine.getCandidates(
                         input = reading,
@@ -4036,21 +4084,29 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         .distinct()
                         .filter { it.isNotEmpty() && it != span.word }
                         .take(12)
-                }.getOrDefault(emptyList())
-            }
-            if (candidates.isEmpty()) {
+                }
+                if (!isInputViewActive || isPrivateMode || currentInputType.isPassword() ||
+                    (editorOverride != null && translationInputEditor !== editorOverride)
+                ) return@launch
+                if (candidates.isEmpty()) {
+                    dismissTapCorrectionBar()
+                } else {
+                    tapCorrectionBar?.show(
+                        candidates = candidates,
+                        onSelect = { chosen ->
+                            replaceTappedWord(span, chosen, editorOverride)
+                        },
+                        onDismiss = {
+                            tapCorrectionJob?.cancel()
+                            tapCorrectionJob = null
+                        },
+                    )
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: RuntimeException) {
+                Timber.e(error, "Unable to show optional word correction candidates")
                 dismissTapCorrectionBar()
-            } else {
-                tapCorrectionBar?.show(
-                    candidates = candidates,
-                    onSelect = { chosen ->
-                        replaceTappedWord(span, chosen, editorOverride)
-                    },
-                    onDismiss = {
-                        tapCorrectionJob?.cancel()
-                        tapCorrectionJob = null
-                    },
-                )
             }
         }
     }
@@ -6794,7 +6850,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
-        translationBar?.showForEditor(false)
+        hideTranslationBar()
         val hadActiveComposingOnRestart = restarting && hasAnyActiveEditorComposing()
         val restartCommittedText = inputString.value
         val restartTail = stringInTail.get()
@@ -9854,7 +9910,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onFinishInput() {
-        translationBar?.showForEditor(false)
+        hideTranslationBar()
         clearZeroQueryCommittedContext()
         clearZeroQueryAllState(refresh = false)
         clearClipboardPreviewSnapshotPending()
@@ -9903,7 +9959,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
-        translationBar?.showForEditor(false)
+        hideTranslationBar()
         val hadActiveComposing = hasAnyActiveEditorComposing()
         clearClipboardPreviewSnapshotPending()
         lastAppliedUpdatingLayoutKey = null
@@ -10002,7 +10058,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onWindowHidden() {
-        translationBar?.showForEditor(false)
+        hideTranslationBar()
         clearZeroQueryCommittedContext()
         clearZeroQueryAllState(refresh = false)
         val hadActiveComposing = hasAnyActiveEditorComposing()
@@ -10237,7 +10293,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onDestroy() {
-        translationBar?.showForEditor(false)
+        hideTranslationBar()
         translationBar = null
         // Flip serviceDestroyed atomically under candidateRerankerLock and cancel background
         // scopes/jobs BEFORE releasing native engines so in-flight startup warmup coroutines
@@ -12967,38 +13023,50 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             container.addOnLayoutChangeListener(keyboardContainerLayoutListener)
             refreshImeWindowSafeInsetsFromRoot(container)
             fever.stop()
-            translationBar?.showForEditor(false)
+            hideTranslationBar()
             dismissTapCorrectionBar()
+            translationBar = null
+            tapCorrectionBar = null
+            translationHeight = 0
+            tapCorrectionHeight = 0
             container.removeAllViews()
             mainLayoutBinding?.root?.let { newRootView ->
                 container.addView(newRootView)
-                val bar = TranslationBar(
-                    context = this,
-                    scope = scope,
-                    realEditor = ::translationEditor,
-                    revision = editorMutationRevision::current,
-                    resize = { height ->
-                        translationHeight = height
-                        updateTopBarsLayout()
-                    },
-                    onInputTargetChanged = { editor ->
-                        switchTranslationInputTarget(editor)
-                    },
-                    onSourceWordTap = { editor, selStart, selEnd ->
-                        scheduleTapWordCorrection(selStart, selEnd, editorOverride = editor)
-                    },
-                )
-                translationBar = bar
-                container.addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0))
-                val correctionBar = TapCorrectionBar(this) { height ->
-                    tapCorrectionHeight = height
-                    updateTopBarsLayout()
+                try {
+                    val bar = TranslationBar(
+                        context = ctx,
+                        scope = scope,
+                        realEditor = ::translationEditor,
+                        revision = editorMutationRevision::current,
+                        resize = { height ->
+                            translationHeight = height
+                            updateTopBarsLayout()
+                        },
+                        onInputTargetChanged = { editor ->
+                            switchTranslationInputTarget(editor)
+                        },
+                        onSourceWordTap = { editor, selStart, selEnd ->
+                            scheduleTapWordCorrection(selStart, selEnd, editorOverride = editor)
+                        },
+                    )
+                    container.addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0))
+                    translationBar = bar
+                } catch (error: RuntimeException) {
+                    Timber.e(error, "Unable to initialize optional translation bar")
                 }
-                tapCorrectionBar = correctionBar
-                container.addView(
-                    correctionBar,
-                    FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0),
-                )
+                try {
+                    val correctionBar = TapCorrectionBar(ctx) { height ->
+                        tapCorrectionHeight = height
+                        updateTopBarsLayout()
+                    }
+                    container.addView(
+                        correctionBar,
+                        FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0),
+                    )
+                    tapCorrectionBar = correctionBar
+                } catch (error: RuntimeException) {
+                    Timber.e(error, "Unable to initialize optional word correction bar")
+                }
                 refreshTranslationBar()
                 gemmaMediaPanelController?.attachTo(container)
                 aiVoiceInputController?.attachTo(container)
@@ -13548,8 +13616,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         candidatesStart: Int,
         candidatesEnd: Int
     ) {
-        // Android reports selection from the underlying app, not our local dictionary editor.
-        if (dictionaryInputConnection != null) return
+        // Android reports selection from the underlying app, not either IME-local editor.
+        if (dictionaryInputConnection != null || translationInputConnection != null) return
         super.onUpdateSelection(
             oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd
         )
@@ -15985,7 +16053,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun ensureFloatingInputHostLayout(mainView: MainLayoutBinding) {
-        translationBar?.showForEditor(false)
+        hideTranslationBar()
         updateDockedCandidateContainerHeight(null)
         (mainView.root.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
             params.width = ViewGroup.LayoutParams.MATCH_PARENT

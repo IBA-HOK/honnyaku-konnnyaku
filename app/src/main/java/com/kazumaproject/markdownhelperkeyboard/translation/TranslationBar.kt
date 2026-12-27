@@ -16,7 +16,6 @@ import android.widget.LinearLayout
 import android.widget.Switch
 import android.widget.TextView
 import com.kazumaproject.markdownhelperkeyboard.R
-import com.kazumaproject.markdownhelperkeyboard.ime_service.ImeLocalTextInputEditText
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -44,6 +43,17 @@ internal class TranslationBar(
     private val onSourceWordTap: (EditText, Int, Int) -> Unit,
 ) : LinearLayout(context) {
 
+    // A keyboard service does not necessarily have an AppCompat/Material activity
+    // theme. Use a native EditText for this IME-local, non-activity field.
+    private class SourceInputEditText(context: Context) : EditText(context) {
+        var selectionChangedListener: ((EditText, Int, Int) -> Unit)? = null
+
+        override fun onSelectionChanged(selStart: Int, selEnd: Int) {
+            super.onSelectionChanged(selStart, selEnd)
+            selectionChangedListener?.invoke(this, selStart, selEnd)
+        }
+    }
+
     private var suppressSelectionCallback = false
 
     private val prefs = context.getSharedPreferences("microplamo", Context.MODE_PRIVATE)
@@ -66,8 +76,8 @@ internal class TranslationBar(
 
     private fun dp(size: Int) = (size * resources.displayMetrics.density + .5f).toInt()
 
-    private val sourceEditor = ImeLocalTextInputEditText(context).apply {
-        onSelectionChangedListener = { editor, selStart, selEnd ->
+    private val sourceEditor = SourceInputEditText(context).apply {
+        selectionChangedListener = { editor, selStart, selEnd ->
             if (!suppressSelectionCallback && isDirectTranslationActive) {
                 onSourceWordTap(editor, selStart, selEnd)
             }
@@ -198,6 +208,18 @@ internal class TranslationBar(
         } else {
             scheduleDirectTranslation(currentText)
         }
+    }
+
+    /** Release optional resources if the service has to detach an unusable bar. */
+    fun dispose() {
+        active = false
+        generation++
+        pending?.cancel()
+        pending = null
+        runCatching { finalizeRealEditorComposing() }
+        hasActiveComposingInRealEditor = false
+        runCatching { engine?.close() }
+        engine = null
     }
 
     private fun finalizeRealEditorComposing() {

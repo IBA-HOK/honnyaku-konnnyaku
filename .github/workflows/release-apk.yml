@@ -20,7 +20,37 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
         with:
+          fetch-depth: 0
           submodules: recursive
+
+      - name: Calculate next release version
+        id: version
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+
+          # The existing production release is v1.7.202. Increment the newest
+          # stable semantic-version tag, never overwrite an existing release.
+          versions = [(1, 7, 202)]
+          for tag in subprocess.check_output(['git', 'tag', '--list'], text=True).splitlines():
+              match = re.fullmatch(r'v(\d+)\.(\d+)\.(\d+)', tag)
+              if match:
+                  versions.append(tuple(map(int, match.groups())))
+          major, minor, patch = max(versions)
+          patch += 1
+          if minor >= 100 or patch >= 10000:
+              raise SystemExit('Release version exceeds versionCode allocation; bump major/minor.')
+          name = f'{major}.{minor}.{patch}'
+          code = major * 10_000_000 + minor * 100_000 + patch * 10
+          if not 0 < code <= 2_099_999_997:
+              raise SystemExit('Android versionCode is out of range.')
+          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as env:
+              env.write(f'RELEASE_TAG=v{name}\nVERSION_NAME={name}\nVERSION_CODE={code}\n')
+          print(f'Next release: v{name}; Android versionCode: {code}')
+          PY
 
       - name: Set up JDK 17
         uses: actions/setup-java@v5
@@ -80,11 +110,11 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Build signed Lite Standard release
-
         run: |
           set -euo pipefail
           ./gradlew :app:assembleLiteStandardRelease \
-            -PbuildVersionCode="$((1000 + GITHUB_RUN_NUMBER))" \
+            -PbuildVersionCode="$VERSION_CODE" \
+            -PbuildVersionName="$VERSION_NAME" \
             --no-daemon --max-workers=2 --stacktrace
 
       - name: Publish GitHub Release
@@ -98,14 +128,12 @@ jobs:
             echo "Release APK was not produced" >&2
             exit 1
           fi
-          cp "$APK" HonnyakuKonnyaku-android.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$APK"
+          ASSET="HonnyakuKonnyaku-${VERSION_NAME}-android.apk"
+          cp "$APK" "$ASSET"
 
-          TAG="v1.7.202"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" HonnyakuKonnyaku-android.apk --clobber
-          else
-            gh release create "$TAG" HonnyakuKonnyaku-android.apk \
-              --target "${{ github.sha }}" \
-              --title "ほんやくコンニャク $TAG" \
-              --notes "main ブランチから自動ビルドされた Lite Standard Release APK です。"
-          fi
+          gh release create "$RELEASE_TAG" "$ASSET" \
+            --target "$GITHUB_SHA" \
+            --title "ほんやくコンニャク $RELEASE_TAG" \
+            --notes "main ブランチから自動ビルドされた Lite Standard Release APK です。バージョン: $VERSION_NAME（versionCode: $VERSION_CODE）" \
+            --latest
