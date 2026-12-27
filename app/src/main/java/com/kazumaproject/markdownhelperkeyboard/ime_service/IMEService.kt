@@ -1,5 +1,7 @@
 package com.kazumaproject.markdownhelperkeyboard.ime_service
 
+import com.kazumaproject.markdownhelperkeyboard.translation.TapCorrectionBar
+import com.kazumaproject.markdownhelperkeyboard.translation.TapWordExtractor
 import com.kazumaproject.markdownhelperkeyboard.translation.TranslationBar
 import com.kazumaproject.custom_keyboard.data.KeyboardLayoutOrigin
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateCorrectionOptions
@@ -3920,10 +3922,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var feverWindowHost: FrameLayout? = null
     private var translationBar: TranslationBar? = null
     private var translationHeight = 0
+    private var tapCorrectionBar: TapCorrectionBar? = null
+    private var tapCorrectionHeight = 0
+    private var tapCorrectionJob: Job? = null
+    private var lastImeMutationUptimeMs: Long = 0L
     private var dockedBaseHeight: Int? = null
 
     private fun translationEditor(): InputConnection? {
-        val info = currentInputEditorInfo ?: return null
+        val info = super.getCurrentInputEditorInfo() ?: return null
         if (!isInputViewActive || isKeyboardFloatingMode == true || isFullscreenMode ||
             physicalKeyboardEnable.replayCache.firstOrNull() == true || isPrivateMode ||
             dictionaryInputConnection != null || keyboardTrialTarget != null ||
@@ -3931,11 +3937,170 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0 ||
             info.inputType and android.text.InputType.TYPE_MASK_CLASS != android.text.InputType.TYPE_CLASS_TEXT
         ) return null
-        return currentInputConnection
+        return super.getCurrentInputConnection()
     }
 
     private fun refreshTranslationBar() {
         translationBar?.showForEditor(translationEditor() != null)
+    }
+
+    private fun updateTopBarsLayout() {
+        val totalTop = translationHeight + tapCorrectionHeight
+        (tapCorrectionBar?.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
+            if (params.topMargin != translationHeight) {
+                params.topMargin = translationHeight
+                tapCorrectionBar?.layoutParams = params
+            }
+        }
+        (mainLayoutBinding?.root?.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
+            if (params.topMargin != totalTop) {
+                params.topMargin = totalTop
+                mainLayoutBinding?.root?.layoutParams = params
+            }
+        }
+        updateDockedCandidateContainerHeight(dockedBaseHeight, dockedCandidateHeightStabilized)
+    }
+
+    private fun dismissTapCorrectionBar() {
+        tapCorrectionJob?.cancel()
+        tapCorrectionJob = null
+        tapCorrectionBar?.hide()
+    }
+
+    private fun noteImeMutationForTapCorrection() {
+        lastImeMutationUptimeMs = SystemClock.uptimeMillis()
+        runOnMainThread { dismissTapCorrectionBar() }
+    }
+
+    private fun scheduleTapWordCorrection(
+        selStart: Int,
+        selEnd: Int,
+        editorOverride: EditText? = null,
+    ) {
+        if (selStart != selEnd || selStart < 0) {
+            dismissTapCorrectionBar()
+            return
+        }
+        if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()) {
+            dismissTapCorrectionBar()
+            return
+        }
+        if (SystemClock.uptimeMillis() - lastImeMutationUptimeMs < 350L) {
+            return
+        }
+        val (before, after) = if (editorOverride != null) {
+            val text = editorOverride.text?.toString().orEmpty()
+            val pos = selStart.coerceIn(0, text.length)
+            text.substring((pos - 32).coerceAtLeast(0), pos) to
+                text.substring(pos, (pos + 32).coerceAtMost(text.length))
+        } else {
+            val conn = currentInputConnection ?: return
+            val b = conn.getTextBeforeCursor(32, 0)?.toString().orEmpty()
+            val a = conn.getTextAfterCursor(32, 0)?.toString().orEmpty()
+            b to a
+        }
+        val span = TapWordExtractor.extractAroundCursor(before, after)
+        if (span == null) {
+            dismissTapCorrectionBar()
+            return
+        }
+        tapCorrectionJob?.cancel()
+        tapCorrectionJob = scope.launch {
+            delay(120)
+            val candidates = withContext(Dispatchers.Default) {
+                val engine = awaitKanaKanjiEngineOrNull() ?: return@withContext emptyList<String>()
+                val reading = when {
+                    TapWordExtractor.isPureHiragana(span.word) -> span.word
+                    span.word.all { it in 'ァ'..'ヺ' || it == 'ー' } ->
+                        TapWordExtractor.katakanaToHiragana(span.word)
+                    else -> runCatching {
+                        engine.estimateReadingFromSurface(span.word, userDictionaryRepository)?.reading
+                    }.getOrNull()
+                }?.takeIf { it.isNotEmpty() } ?: return@withContext emptyList<String>()
+
+                runCatching {
+                    awaitSystemUserDictionaryLoad()
+                    engine.getCandidates(
+                        input = reading,
+                        n = maxOf(nBest ?: 10, 12),
+                        enabledDictionaryCategories = enabledDictionaryCategories,
+                        userDictionaryRepository = userDictionaryRepository,
+                        learnRepository = learnedRepositoryForSuggestion(),
+                        isOmissionSearchEnable = false,
+                        typoCorrectionOffsetScore = enableTypoCorrectionJapaneseFlickKeyboardOffsetScorePreference ?: 1000,
+                        omissionSearchOffsetScore = omissionSearchOffsetScorePreference ?: 1000,
+                        beamWidth = conversionBeamWidth,
+                        predictionConfig = predictionConfig.copy(blockForEnglishGrammar = false),
+                        learningStrength = learningStrength,
+                    ).map { it.string }
+                        .distinct()
+                        .filter { it.isNotEmpty() && it != span.word }
+                        .take(12)
+                }.getOrDefault(emptyList())
+            }
+            if (candidates.isEmpty()) {
+                dismissTapCorrectionBar()
+            } else {
+                tapCorrectionBar?.show(
+                    candidates = candidates,
+                    onSelect = { chosen ->
+                        replaceTappedWord(span, chosen, editorOverride)
+                    },
+                    onDismiss = {
+                        tapCorrectionJob?.cancel()
+                        tapCorrectionJob = null
+                    },
+                )
+            }
+        }
+    }
+
+    private fun replaceTappedWord(
+        span: TapWordExtractor.WordSpan,
+        replacement: String,
+        editorOverride: EditText?,
+    ) {
+        lastImeMutationUptimeMs = SystemClock.uptimeMillis()
+        if (editorOverride != null) {
+            val editable = editorOverride.editableText ?: return
+            val cursor = editorOverride.selectionStart.coerceIn(0, editable.length)
+            val start = (cursor - span.deleteBefore).coerceAtLeast(0)
+            val end = (cursor + span.deleteAfter).coerceAtMost(editable.length)
+            editable.replace(start, end, replacement)
+            editorOverride.setSelection((start + replacement.length).coerceAtMost(editable.length))
+        } else {
+            val conn = currentInputConnection ?: return
+            conn.beginBatchEdit()
+            try {
+                conn.deleteSurroundingText(span.deleteBefore, span.deleteAfter)
+                conn.commitText(replacement, 1)
+            } finally {
+                conn.endBatchEdit()
+            }
+            editorMutationRevision.advance()
+        }
+    }
+
+    private fun sendRealEditorEnter() {
+        val realInfo = super.getCurrentInputEditorInfo()
+        val realConn = super.getCurrentInputConnection() ?: return
+        EditorEnterPolicy.dispatch(
+            action = EditorEnterPolicy.resolve(realInfo),
+            sendKey = { keyCode ->
+                val now = SystemClock.uptimeMillis()
+                realConn.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
+                realConn.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0))
+                editorMutationRevision.advance()
+            },
+            performAction = { actionId ->
+                realConn.performEditorAction(actionId)
+            },
+            commitNewline = {
+                realConn.commitText("
+", 1)
+                editorMutationRevision.advance()
+            },
+        )
     }
     private var keyboardSkinId = KeyboardSkinId.DEFAULT
     private var keyboardThemeMode: String? = "default"
@@ -6230,12 +6395,34 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var dictionaryInputEditor: EditText? = null
     private var dictionaryEditorInfo: EditorInfo? = null
     private var dictionaryConfigurationChanging = false
+    private var translationInputConnection: InputConnection? = null
+    private var translationInputEditor: EditText? = null
+    private var translationEditorInfo: EditorInfo? = null
 
     override fun getCurrentInputConnection(): InputConnection? =
-        dictionaryInputConnection ?: super.getCurrentInputConnection()
+        dictionaryInputConnection ?: translationInputConnection ?: super.getCurrentInputConnection()
 
     override fun getCurrentInputEditorInfo(): EditorInfo? =
-        dictionaryEditorInfo ?: super.getCurrentInputEditorInfo()
+        dictionaryEditorInfo ?: translationEditorInfo ?: super.getCurrentInputEditorInfo()
+
+    private fun switchTranslationInputTarget(editor: EditText?) {
+        if (translationInputEditor === editor) return
+        finishActiveComposingAndClearPreedit()
+        translationInputConnection?.closeConnection()
+        translationInputConnection = null
+        translationEditorInfo = null
+        translationInputEditor = editor
+        if (editor != null) {
+            val info = EditorInfo().apply { packageName = this@IMEService.packageName }
+            translationInputConnection = editor.onCreateInputConnection(info)?.let { connection ->
+                ImeLocalInputConnection(connection, editor) { translationInputEditor === editor }
+            }
+            translationEditorInfo = info
+        }
+        dismissTapCorrectionBar()
+        editorMutationRevision.advance()
+        resetEditorSelectionSnapshot()
+    }
 
     private fun switchDictionaryInputTarget(editor: EditText?) {
         if (ngWordRegistrationPopup != null && editor !in ngWordRegistrationEditors) {
@@ -12782,20 +12969,37 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             refreshImeWindowSafeInsetsFromRoot(container)
             fever.stop()
             translationBar?.showForEditor(false)
+            dismissTapCorrectionBar()
             container.removeAllViews()
             mainLayoutBinding?.root?.let { newRootView ->
                 container.addView(newRootView)
-                val bar = TranslationBar(this, scope, ::translationEditor, editorMutationRevision::current) { height ->
-                    translationHeight = height
-                    val params = newRootView.layoutParams as FrameLayout.LayoutParams
-                    if (params.topMargin != height) {
-                        params.topMargin = height
-                        newRootView.layoutParams = params
-                    }
-                    updateDockedCandidateContainerHeight(dockedBaseHeight, dockedCandidateHeightStabilized)
-                }
+                val bar = TranslationBar(
+                    context = this,
+                    scope = scope,
+                    realEditor = ::translationEditor,
+                    revision = editorMutationRevision::current,
+                    resize = { height ->
+                        translationHeight = height
+                        updateTopBarsLayout()
+                    },
+                    onInputTargetChanged = { editor ->
+                        switchTranslationInputTarget(editor)
+                    },
+                    onSourceWordTap = { editor, selStart, selEnd ->
+                        scheduleTapWordCorrection(selStart, selEnd, editorOverride = editor)
+                    },
+                )
                 translationBar = bar
                 container.addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0))
+                val correctionBar = TapCorrectionBar(this) { height ->
+                    tapCorrectionHeight = height
+                    updateTopBarsLayout()
+                }
+                tapCorrectionBar = correctionBar
+                container.addView(
+                    correctionBar,
+                    FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0),
+                )
                 refreshTranslationBar()
                 gemmaMediaPanelController?.attachTo(container)
                 aiVoiceInputController?.attachTo(container)
@@ -13351,6 +13555,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd
         )
         translationBar?.changed()
+        if (translationInputConnection == null && (oldSelStart != newSelStart || oldSelEnd != newSelEnd)) {
+            scheduleTapWordCorrection(newSelStart, newSelEnd)
+        }
         val selectionChanged = oldSelStart != newSelStart || oldSelEnd != newSelEnd
         if (selectionChanged) {
             horizontalCursorSelectionRevision.incrementAndGet()
@@ -29577,22 +29784,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             presentation = presentation,
             candidateTabHeightPx = candidateTabHeightPx
         )
-        val dockedCandidateChromeHeight = if (floatingCandidateSurfaceActive) {
-            0
-        } else if (voiceBarActive) {
+        val dockedCandidateChromeHeight = if (voiceBarActive && !floatingCandidateSurfaceActive) {
             voiceBarHeightPx
         } else {
-            resolveDockedCandidateChromeHeightPx(
-                presentation = presentation,
-                candidateTabHeightPx = candidateTabHeightPx,
-                shortcutToolbarHeightPx = shortcutToolbarHeightPx()
-            )
+            0
         }
-        val candidateAreaHeight = when {
-            floatingCandidateSurfaceActive -> 0
-            voiceBarActive && !candidatesShown -> 0
-            else -> applicationContext.dpToPx(candidateStripHeightDp)
-        }
+        val candidateAreaHeight = 0
         val heightPx = geometryHeight(activeGeometryView, geometry, baseHeightPx, candidateAreaHeight + dockedCandidateChromeHeight)
         val baseKeyboardHeight = heightPx + candidateAreaHeight
         val contentKeyboardHeight = if (floatingCandidateSurfaceActive) {
@@ -29614,11 +29811,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
         val independentToolbarEnabled = shortcutTollbarVisibility == true &&
             shortcutToolbarIntegratedInSuggestion != true
-        val reserveCandidateDrawingSpace = !isSymbol && !floatingCandidateSurfaceActive &&
-            isKeyboardFloatingMode != true &&
-            physicalKeyboardEnable.replayCache.firstOrNull() != true && !isFullscreenMode &&
-            (stabilizeCandidateStripHeightPreference || presentation.showIndependentShortcutToolbar ||
-                presentation.reserveIndependentShortcutToolbarSpace)
+        val reserveCandidateDrawingSpace = false
         val transparentContainerHeight = if (reserveCandidateDrawingSpace) {
             maxOf(
                 resolveDockedCandidateContainerHeightPx(
@@ -29834,7 +30027,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         dockedBaseHeight = heightPx
         dockedCandidateContainerActive = heightPx != null
         dockedCandidateHeightStabilized = heightPx != null && stabilizeInsets
-        val height = heightPx?.plus(translationHeight) ?: ViewGroup.LayoutParams.WRAP_CONTENT
+        val height = heightPx?.plus(translationHeight + tapCorrectionHeight) ?: ViewGroup.LayoutParams.WRAP_CONTENT
         val params = container.layoutParams ?: FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, height
         )
@@ -34278,16 +34471,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             voiceBarActive = voiceBarActive,
             hasActiveVoiceBarCandidates = hasVoiceBarCandidates,
         )
-        val showMainSuggestionRow = shouldShowSuggestionRecyclerView(
-            symbolKeyboardShown = keyboardSymbolViewState.value.isShown,
-            voiceBarActive = voiceBarActive,
-            hasActiveVoiceBarCandidates = hasVoiceBarCandidates,
-        )
-        val showFloatingSuggestionRow = shouldShowSuggestionRecyclerView(
-            symbolKeyboardShown = false,
-            voiceBarActive = voiceBarActive,
-            hasActiveVoiceBarCandidates = hasVoiceBarCandidates,
-        )
+        val showMainSuggestionRow = false
+        val showFloatingSuggestionRow = false
         if (hideForVoiceBar && !_suggestionViewStatus.value) {
             _suggestionViewStatus.value = true
         }
@@ -34351,16 +34536,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val mainView = mainLayoutBinding ?: return
         val voiceBarActive = isSystemVoiceBarActive()
         applyCandidateStripOffset(mainView, presentation)
-        mainView.candidateTabLayout.isVisible = !voiceBarActive && presentation.showCandidateTab
-        if (presentation.resetCandidateTabSelection) {
-            val tab = mainView.candidateTabLayout.getTabAt(0)
-            mainView.candidateTabLayout.selectTab(tab)
-        }
-        if (!voiceBarActive && presentation.showIndependentShortcutToolbar) {
-            mainView.shortcutToolbarRecyclerview.isVisible = true
-        } else {
-            mainView.shortcutToolbarRecyclerview.isVisible = false
-        }
+        mainView.candidateTabLayout.isVisible = false
+        mainView.shortcutToolbarRecyclerview.isVisible = false
         syncVoiceBarSuggestionVisibility()
         candidateSurfaceHost?.let { host ->
             host.setPanelBackgroundAlpha(if (isGlassThemeEnabled()) 0 else 255)
@@ -40919,8 +41096,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
     }
 
-    private fun usesEditorEnterPresentation(): Boolean =
-        inputString.value.isEmpty() && stringInTail.get().isEmpty() && !isHenkan.get()
+    private fun usesEditorEnterPresentation(): Boolean = true
 
     private fun defaultTypeNullUsesEditorEnter(): Boolean =
         EditorEnterPolicy.usesEditorActionForDefaultTypeNull(
@@ -41011,6 +41187,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
             else -> {
                 if (stringInTail.get().isNotEmpty()) return
+                if (translationBar?.isDirectTranslationActive == true && translationBar?.isSourceEmpty == true) {
+                    val realConn = super.getCurrentInputConnection()
+                    if (realConn != null) {
+                        val now = SystemClock.uptimeMillis()
+                        realConn.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL, 0))
+                        realConn.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL, 0))
+                        editorMutationRevision.advance()
+                    }
+                    return
+                }
                 if (!selectMode.value) {
                     val beforeChar = captureDeletedTextFromConnection(currentInputConnection)
                     if (beforeChar.isNotEmpty()) {
@@ -41753,11 +41939,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     ) {
         if (!fromPhysicalKeyboard) flushCustomScreenComposition()
         if (dispatchDirectEnterIfNeeded()) return
-        if (commitBunsetsuConversionSession()) {
-            return
+        if (!commitBunsetsuConversionSession()) {
+            if (isHenkan.get() || !commitExplicitUtilityCandidateOnEnter(suggestions, insertString)) {
+                confirmNonEmptyInput(suggestions, insertString, currentTenkeyInputMode(mainView))
+            }
         }
-        if (!isHenkan.get() && commitExplicitUtilityCandidateOnEnter(suggestions, insertString)) return
-        confirmNonEmptyInput(suggestions, insertString, currentTenkeyInputMode(mainView))
+        if (translationBar?.isDirectTranslationActive == true) {
+            translationBar?.commitDirectTranslationAndRun { sendRealEditorEnter() }
+        } else {
+            setEnterKeyPress()
+        }
     }
 
     private fun handleNonEmptyInputEnterKeyFloating(
@@ -41767,11 +41958,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     ) {
         flushCustomScreenComposition()
         if (dispatchDirectEnterIfNeeded()) return
-        if (commitBunsetsuConversionSession()) {
-            return
+        if (!commitBunsetsuConversionSession()) {
+            if (isHenkan.get() || !commitExplicitUtilityCandidateOnEnter(suggestions, insertString)) {
+                confirmNonEmptyInput(suggestions, insertString, currentFloatingKanaInputMode(floatingKeyboardLayoutBinding))
+            }
         }
-        if (!isHenkan.get() && commitExplicitUtilityCandidateOnEnter(suggestions, insertString)) return
-        confirmNonEmptyInput(suggestions, insertString, currentFloatingKanaInputMode(floatingKeyboardLayoutBinding))
+        setEnterKeyPress()
     }
 
     private fun confirmNonEmptyInput(
@@ -41952,6 +42144,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         if (stringInTail.get().isNotEmpty()) {
             finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true)
+        }
+        if (translationBar?.isDirectTranslationActive == true) {
+            translationBar?.commitDirectTranslationAndRun { sendRealEditorEnter() }
+            resetPreeditConversionFlags()
         } else {
             setEnterKeyPress()
             resetPreeditConversionFlags()
@@ -41994,6 +42190,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         if (stringInTail.get().isNotEmpty()) {
             finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true)
+        }
+        if (translationBar?.isDirectTranslationActive == true) {
+            translationBar?.commitDirectTranslationAndRun { sendRealEditorEnter() }
+            resetPreeditConversionFlags()
         } else {
             setEnterKeyPress()
             resetPreeditConversionFlags()
@@ -43974,6 +44174,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         cancelCandidateTranslationIfPreEditMutates()
         val deleted = connection.deleteSurroundingText(p0, p1)
         if (deleted) {
+            noteImeMutationForTapCorrection()
             runOnMainThread { translationBar?.changed() }
             if (voiceSessionMutationDepth == 0) {
                 notifyVoiceSessionOfUserEdit()
@@ -43993,6 +44194,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         cancelCandidateTranslationIfPreEditMutates()
         val deleted = connection.deleteSurroundingTextInCodePoints(p0, p1)
         if (deleted) {
+            noteImeMutationForTapCorrection()
             runOnMainThread { translationBar?.changed() }
             if (voiceSessionMutationDepth == 0) {
                 notifyVoiceSessionOfUserEdit()
@@ -44024,6 +44226,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (boundaryCaret != null) editor.beginBatchEdit()
         try {
             if (!editor.setComposingText(text, cursorPosition)) return false
+            noteImeMutationForTapCorrection()
             runOnMainThread { translationBar?.changed() }
             val requestedOffset = if (cursorPosition > 0) visible.length + cursorPosition - 1 else cursorPosition
             val caretOffset = if (boundaryCaret != null && editor.setSelection(boundaryCaret, boundaryCaret)) {
@@ -44149,6 +44352,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val committed = connection.commitText(p0, p1)
         fever.committed(p0, committed, _keyboardSymbolViewState.value.isShown)
         if (committed) {
+            noteImeMutationForTapCorrection()
             runOnMainThread { translationBar?.changed() }
             val promotedDuringThisCommit =
                 inCandidateCommit && !wasPromotedBeforeCommit && tailPromotedDuringCommit

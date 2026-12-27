@@ -1,20 +1,22 @@
 package com.kazumaproject.markdownhelperkeyboard.translation
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
 import android.view.Gravity
-import android.view.View
+import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.Switch
 import android.widget.TextView
-import android.widget.Toast
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.ime_service.ImeLocalTextInputEditText
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -24,14 +26,35 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Read-only companion to the editor: no selection, preedit or commit mutations. */
+/**
+ * On-device microPLaMo translation bar.
+ *
+ * When translation is ON and a model is installed, Japanese input is composed inside
+ * [sourceEditor] (with live conversion) and the translated English text is written
+ * directly into the host editor's [InputConnection] as composing text, then committed
+ * automatically on Enter or when closing.
+ */
 internal class TranslationBar(
     context: Context,
     private val scope: CoroutineScope,
-    private val editor: () -> InputConnection?,
+    private val realEditor: () -> InputConnection?,
     private val revision: () -> Long,
     private val resize: (Int) -> Unit,
+    private val onInputTargetChanged: (EditText?) -> Unit,
+    private val onSourceWordTap: (EditText, Int, Int) -> Unit,
 ) : LinearLayout(context) {
+
+    private inner class SourceInputEditText(context: Context) : ImeLocalTextInputEditText(context) {
+        var suppressSelectionCallback = false
+
+        override fun onSelectionChanged(selStart: Int, selEnd: Int) {
+            super.onSelectionChanged(selStart, selEnd)
+            if (!suppressSelectionCallback && isDirectTranslationActive) {
+                onSourceWordTap(this, selStart, selEnd)
+            }
+        }
+    }
+
     private val prefs = context.getSharedPreferences("microplamo", Context.MODE_PRIVATE)
     private val model = File(context.filesDir, "translation.p3q")
     private var engine: MicroPlamo? = null
@@ -39,23 +62,60 @@ internal class TranslationBar(
     private var generation = 0L
     private var active = false
     private var enabledForInput = prefs.getBoolean("enabled", false)
+    private var lastTranslatedInput = ""
+    private var lastTranslatedOutput = ""
+    private var hasActiveComposingInRealEditor = false
+    private var suppressTextWatcher = false
+
+    val isDirectTranslationActive: Boolean
+        get() = active && enabledForInput && model.isFile
+
+    val isSourceEmpty: Boolean
+        get() = sourceEditor.text?.isEmpty() != false
+
     private fun dp(size: Int) = (size * resources.displayMetrics.density + .5f).toInt()
-    private val source = line(Color.WHITE)
+
+    private val sourceEditor = SourceInputEditText(context).apply {
+        setSingleLine(true)
+        setTextColor(Color.WHITE)
+        setHintTextColor(0xff94a3b8.toInt())
+        setHint(R.string.translation_hint)
+        textSize = 15f
+        gravity = Gravity.CENTER_VERTICAL
+        background = null
+        setPadding(0, 0, dp(4), 0)
+        isSaveEnabled = false
+        showSoftInputOnFocus = false
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI
+        addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                if (suppressTextWatcher || !isDirectTranslationActive) return
+                scheduleDirectTranslation(s?.toString().orEmpty())
+            }
+        })
+    }
+
     private val result = line(0xff85ebdb.toInt())
+
     private val rows = LinearLayout(context).apply {
         orientation = VERTICAL
-        for (label in listOf(source, result)) {
-            val scroller = HorizontalScrollView(context).apply {
-                isFillViewport = true
-                addView(label)
-            }
-            addView(scroller, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        addView(sourceEditor, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        val resultScroller = HorizontalScrollView(context).apply {
+            isFillViewport = true
+            isHorizontalScrollBarEnabled = false
+            addView(result)
         }
+        addView(resultScroller, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
     }
+
     private val caption = line(0xffb9c9df.toInt()).apply {
         setText(R.string.translation_off)
         textSize = 13f
     }
+
     private val toggle = Switch(context).apply {
         setText(R.string.translation_direction)
         switchPadding = dp(6)
@@ -95,8 +155,10 @@ internal class TranslationBar(
     }
 
     private fun setup() {
-        context.startActivity(Intent(context, ModelImportActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        context.startActivity(
+            Intent(context, ModelImportActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
     }
 
     fun showForEditor(show: Boolean) {
@@ -106,69 +168,172 @@ internal class TranslationBar(
     }
 
     private fun refresh() {
-        rows.visibility = if (enabledForInput) VISIBLE else GONE
-        caption.visibility = if (enabledForInput) GONE else VISIBLE
-        val height = if (!active) 0 else dp(if (enabledForInput) 72 else 40)
+        val showRows = enabledForInput
+        rows.visibility = if (showRows) VISIBLE else GONE
+        caption.visibility = if (showRows) GONE else VISIBLE
+        val height = if (!active) 0 else dp(if (showRows) 72 else 40)
         (layoutParams as? FrameLayout.LayoutParams)?.let {
             it.height = height
             layoutParams = it
         }
         resize(height)
+
         if (!active || !enabledForInput) {
-            clear()
+            finalizeRealEditorComposing()
+            clearSourceAndPending()
+            onInputTargetChanged(null)
             engine?.close()
             engine = null
-        } else changed()
+            return
+        }
+
+        if (!model.isFile) {
+            finalizeRealEditorComposing()
+            clearSourceAndPending()
+            onInputTargetChanged(null)
+            result.setText(R.string.translation_missing)
+            return
+        }
+
+        onInputTargetChanged(sourceEditor)
+        val currentText = sourceEditor.text?.toString().orEmpty()
+        if (currentText.isEmpty()) {
+            result.setText(R.string.translation_direct_hint)
+        } else {
+            scheduleDirectTranslation(currentText)
+        }
     }
 
-    private fun clear() {
+    private fun finalizeRealEditorComposing() {
+        if (hasActiveComposingInRealEditor) {
+            realEditor()?.finishComposingText()
+            hasActiveComposingInRealEditor = false
+        }
+    }
+
+    private fun clearSourceAndPending() {
         generation++
         pending?.cancel()
         pending = null
-        source.text = ""
+        lastTranslatedInput = ""
+        lastTranslatedOutput = ""
+        suppressTextWatcher = true
+        sourceEditor.suppressSelectionCallback = true
+        try {
+            sourceEditor.setText("")
+        } finally {
+            sourceEditor.suppressSelectionCallback = false
+            suppressTextWatcher = false
+        }
         result.text = ""
-        result.setOnClickListener(null)
-        result.isClickable = false
     }
 
     fun changed() {
-        if (!active || !enabledForInput) return
-        clear()
+        // When direct translation is active, sourceEditor's TextWatcher drives translation.
+        if (isDirectTranslationActive) return
+        if (active && enabledForInput && !model.isFile) {
+            result.setText(R.string.translation_missing)
+        }
+    }
+
+    /**
+     * Commits the current translated text into the host editor, clears the Japanese
+     * buffer, and invokes [afterCommit] (e.g., to send Enter / editor action).
+     */
+    fun commitDirectTranslationAndRun(afterCommit: () -> Unit) {
+        if (!isDirectTranslationActive) {
+            afterCommit()
+            return
+        }
+        val rawInput = sourceEditor.text?.toString().orEmpty()
+        val input = translationSource(rawInput)
+        if (input.isEmpty()) {
+            finalizeRealEditorComposing()
+            clearSourceAndPending()
+            afterCommit()
+            return
+        }
+
+        // If we already have the exact translation for this input, commit synchronously.
+        if (input == lastTranslatedInput && lastTranslatedOutput.isNotEmpty()) {
+            commitOutputToRealEditor(lastTranslatedOutput)
+            clearSourceAndPending()
+            result.setText(R.string.translation_direct_hint)
+            afterCommit()
+            return
+        }
+
+        // Otherwise translate immediately and commit before running afterCommit.
+        generation++
+        pending?.cancel()
+        pending = null
         val token = generation
-        val connection = editor() ?: return
+        result.setText(R.string.translation_working)
         pending = scope.launch {
-            // Coalesce selection echoes and read the actual rendered kanji, not the raw reading.
-            delay(70)
-            val version = revision()
-            fun current() = generation == token && editor() === connection && version == revision()
+            val output = try {
+                val translator = engine ?: MicroPlamo(context.applicationContext).also { engine = it }
+                translator.translate(input).trim()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                lastTranslatedOutput
+            }
+            if (generation != token) return@launch
+            val toCommit = output.ifEmpty { input }
+            commitOutputToRealEditor(toCommit)
+            clearSourceAndPending()
+            result.setText(R.string.translation_direct_hint)
+            afterCommit()
+        }
+    }
+
+    private fun commitOutputToRealEditor(text: String) {
+        val connection = realEditor() ?: return
+        connection.beginBatchEdit()
+        try {
+            connection.commitText(text, 1)
+        } finally {
+            connection.endBatchEdit()
+        }
+        hasActiveComposingInRealEditor = false
+    }
+
+    private fun scheduleDirectTranslation(rawText: String) {
+        generation++
+        pending?.cancel()
+        pending = null
+        val token = generation
+        val input = translationSource(rawText)
+
+        if (input.isEmpty()) {
+            lastTranslatedInput = ""
+            lastTranslatedOutput = ""
+            if (hasActiveComposingInRealEditor) {
+                realEditor()?.setComposingText("", 1)
+                realEditor()?.finishComposingText()
+                hasActiveComposingInRealEditor = false
+            }
+            result.setText(R.string.translation_direct_hint)
+            return
+        }
+
+        val connection = realEditor() ?: return
+        val version = revision()
+        result.setText(R.string.translation_working)
+        pending = scope.launch {
+            delay(180)
+            fun current() = generation == token && isDirectTranslationActive && realEditor() === connection
             if (!current()) return@launch
             try {
-                val input = withContext(Dispatchers.IO) {
-                    translationSource(connection.getTextBeforeCursor(SOURCE_LIMIT, 0))
-                }
-                if (!current()) return@launch
-                source.text = input.ifEmpty { context.getString(R.string.translation_hint) }
-                val scroll = source.parent as HorizontalScrollView
-                scroll.post { if (current()) scroll.fullScroll(View.FOCUS_RIGHT) }
-                (result.parent as HorizontalScrollView).scrollTo(0, 0)
-                val ready = model.isFile
-                if (!ready || input.isEmpty()) {
-                    result.setText(if (!ready) R.string.translation_missing else R.string.translation_copy_hint)
-                    return@launch
-                }
-                result.setText(R.string.translation_working)
-                delay(200)
-                if (!current()) return@launch
                 val translator = engine ?: MicroPlamo(context.applicationContext).also { engine = it }
                 val output = translator.translate(input).trim()
                 if (!current()) return@launch
+                lastTranslatedInput = input
+                lastTranslatedOutput = output
                 result.text = output.ifEmpty { context.getString(R.string.translation_empty) }
-                if (output.isNotEmpty()) result.setOnClickListener {
-                    if (current()) {
-                        context.getSystemService(ClipboardManager::class.java)
-                            ?.setPrimaryClip(ClipData.newPlainText("Translation", output))
-                        Toast.makeText(context, R.string.translation_copied, Toast.LENGTH_SHORT).show()
-                    }
+                if (output.isNotEmpty() && version <= revision()) {
+                    connection.setComposingText(output, 1)
+                    hasActiveComposingInRealEditor = true
                 }
             } catch (e: CancellationException) {
                 throw e

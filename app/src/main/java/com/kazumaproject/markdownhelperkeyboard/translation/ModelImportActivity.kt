@@ -1,7 +1,10 @@
 package com.kazumaproject.markdownhelperkeyboard.translation
 
+import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.OpenableColumns
@@ -12,6 +15,7 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
@@ -29,6 +33,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
@@ -36,17 +41,13 @@ import timber.log.Timber
 /**
  * Permission-free import UI for the microPLaMo translation model, launched from the IME.
  *
- * The selected document is validated on a background thread, copied to a temporary file,
- * fsynced, validated again, and only then atomically renamed to
- * `filesDir/translation.p3q`. Until that rename succeeds the previously installed model is
- * untouched, and the native loader therefore always sees either a complete old file or a
- * complete new file.
+ * Official model downloads run in [ModelDownloadService] (foreground service) so users can
+ * close this screen or switch apps while downloading and converting in the background.
  */
 class ModelImportActivity : ComponentActivity() {
 
     private lateinit var binding: ActivityTranslationModelImportBinding
     private var importJob: Job? = null
-    private var installJob: Job? = null
     private var pickerOpen = false
 
     private val modelFile: File
@@ -59,6 +60,13 @@ class ModelImportActivity : ComponentActivity() {
         } else {
             startImport(uri)
         }
+    }
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) {
+        // Proceed regardless of whether notification permission was granted.
+        launchBackgroundDownloadService()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -80,10 +88,11 @@ class ModelImportActivity : ComponentActivity() {
             WindowInsetsCompat.CONSUMED
         }
         binding.pickButton.setOnClickListener { launchModelPicker() }
-        binding.downloadButton.setOnClickListener { startOfficialDownload() }
+        binding.downloadButton.setOnClickListener { onDownloadButtonClicked() }
         binding.closeButton.setOnClickListener { finish() }
         refreshInstalledModelLabel()
         cleanupStaleTemporaryFiles()
+        observeBackgroundDownload()
     }
 
     override fun onDestroy() {
@@ -91,8 +100,74 @@ class ModelImportActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    private fun observeBackgroundDownload() {
+        lifecycleScope.launch {
+            ModelDownloadState.state.collectLatest { state ->
+                when (state) {
+                    ModelDownloadState.State.Idle -> {
+                        if (importJob?.isActive != true) {
+                            updateDownloadButtonUi(running = false)
+                            binding.importProgress.isVisible = false
+                        }
+                    }
+
+                    ModelDownloadState.State.Preparing -> {
+                        updateDownloadButtonUi(running = true)
+                        binding.importProgress.isVisible = true
+                        binding.importProgress.isIndeterminate = true
+                        setStatus(getString(R.string.translation_model_download_preparing))
+                    }
+
+                    is ModelDownloadState.State.Running -> {
+                        updateDownloadButtonUi(running = true)
+                        updateOfficialProgress(state.progress)
+                    }
+
+                    ModelDownloadState.State.Success -> {
+                        updateDownloadButtonUi(running = false)
+                        binding.importProgress.isVisible = false
+                        binding.importProgress.isIndeterminate = true
+                        setStatus(getString(R.string.translation_model_download_success))
+                        refreshInstalledModelLabel()
+                    }
+
+                    is ModelDownloadState.State.Failed -> {
+                        updateDownloadButtonUi(running = false)
+                        binding.importProgress.isVisible = false
+                        binding.importProgress.isIndeterminate = true
+                        setStatus(getString(ModelDownloadService.errorMessageRes(state.error)))
+                    }
+
+                    ModelDownloadState.State.Cancelled -> {
+                        updateDownloadButtonUi(running = false)
+                        binding.importProgress.isVisible = false
+                        binding.importProgress.isIndeterminate = true
+                        setStatus(getString(R.string.translation_model_download_cancelled))
+                    }
+                }
+            }
+        }
+    }
+
+    private fun updateDownloadButtonUi(running: Boolean) {
+        val localImporting = importJob?.isActive == true
+        binding.pickButton.isEnabled = !running && !localImporting && !pickerOpen
+        binding.downloadButton.isEnabled = !localImporting && !pickerOpen
+        binding.downloadButton.setText(
+            if (running) R.string.translation_model_download_cancel else R.string.translation_model_download,
+        )
+    }
+
+    private fun onDownloadButtonClicked() {
+        if (ModelDownloadState.isActive) {
+            startService(ModelDownloadService.cancelIntent(this))
+            return
+        }
+        startOfficialDownload()
+    }
+
     private fun launchModelPicker() {
-        if (pickerOpen || importJob?.isActive == true || installJob?.isActive == true) return
+        if (pickerOpen || importJob?.isActive == true || ModelDownloadState.isActive) return
         pickerOpen = true
         try {
             modelPicker.launch(arrayOf("*/*"))
@@ -108,7 +183,7 @@ class ModelImportActivity : ComponentActivity() {
     }
 
     private fun startImport(uri: Uri) {
-        if (importJob?.isActive == true || installJob?.isActive == true) return
+        if (importJob?.isActive == true || ModelDownloadState.isActive) return
         setImporting(true)
         binding.importProgress.isIndeterminate = true
         setStatus(getString(R.string.translation_model_import_checking))
@@ -137,69 +212,23 @@ class ModelImportActivity : ComponentActivity() {
     }
 
     private fun startOfficialDownload() {
-        if (pickerOpen || importJob?.isActive == true || installJob?.isActive == true) return
+        if (pickerOpen || importJob?.isActive == true || ModelDownloadState.isActive) return
         if (!P3QConverter.isDeviceSupported()) {
             setStatus(getString(R.string.translation_model_download_unsupported))
             return
         }
-        setImporting(true)
-        binding.importProgress.isIndeterminate = true
-        setStatus(getString(R.string.translation_model_download_preparing))
-        installJob = lifecycleScope.launch {
-            try {
-                withContext(Dispatchers.IO) {
-                    OfficialModelInstaller(applicationContext).install { progress ->
-                        runOnUiThread {
-                            if (!isDestroyed) updateOfficialProgress(progress)
-                        }
-                    }
-                }
-                if (!isDestroyed) {
-                    setStatus(getString(R.string.translation_model_download_success))
-                    refreshInstalledModelLabel()
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: OfficialModelInstaller.InstallException) {
-                Timber.w(error, "Official translation model installation failed")
-                if (!isDestroyed) {
-                    setStatus(
-                        getString(
-                            when (error.error) {
-                                OfficialModelInstaller.Error.UNSUPPORTED_DEVICE ->
-                                    R.string.translation_model_download_unsupported
-
-                                OfficialModelInstaller.Error.NOT_ENOUGH_SPACE ->
-                                    R.string.translation_model_download_error_space
-
-                                OfficialModelInstaller.Error.CHECKSUM_MISMATCH ->
-                                    R.string.translation_model_download_error_checksum
-
-                                OfficialModelInstaller.Error.CONVERSION_FAILED ->
-                                    R.string.translation_model_download_error_convert
-
-                                OfficialModelInstaller.Error.INVALID_MODEL ->
-                                    R.string.translation_model_download_error_invalid
-
-                                OfficialModelInstaller.Error.DOWNLOAD_FAILED,
-                                OfficialModelInstaller.Error.STORAGE ->
-                                    R.string.translation_model_download_error
-                            },
-                        ),
-                    )
-                }
-            } catch (error: Throwable) {
-                Timber.e(error, "Unexpected official translation model installation failure")
-                if (!isDestroyed) {
-                    setStatus(getString(R.string.translation_model_download_error))
-                }
-            } finally {
-                if (!isDestroyed) {
-                    setImporting(false)
-                    binding.importProgress.isIndeterminate = true
-                }
-            }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            return
         }
+        launchBackgroundDownloadService()
+    }
+
+    private fun launchBackgroundDownloadService() {
+        ContextCompat.startForegroundService(this, ModelDownloadService.startIntent(this))
     }
 
     private fun updateOfficialProgress(progress: OfficialModelInstaller.Progress) {
@@ -341,10 +370,6 @@ class ModelImportActivity : ComponentActivity() {
         }
     }
 
-    /**
-     * Streams the header plus the rest of the selected document into [temporary], enforcing
-     * the model size limits even when the content provider does not report a size.
-     */
     private suspend fun copyToTemporary(
         input: InputStream,
         header: ByteArray,
@@ -454,8 +479,8 @@ class ModelImportActivity : ComponentActivity() {
     }
 
     private fun setImporting(importing: Boolean) {
-        binding.importProgress.isVisible = importing
-        binding.pickButton.isEnabled = !importing && !pickerOpen
+        binding.importProgress.isVisible = importing || ModelDownloadState.isActive
+        binding.pickButton.isEnabled = !importing && !pickerOpen && !ModelDownloadState.isActive
         binding.downloadButton.isEnabled = !importing && !pickerOpen
         if (importing) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -476,7 +501,6 @@ class ModelImportActivity : ComponentActivity() {
         }
     }
 
-    /** Removes temporary copies left behind if the process died during an earlier import. */
     private fun cleanupStaleTemporaryFiles() {
         lifecycleScope.launch {
             withContext(Dispatchers.IO) {
