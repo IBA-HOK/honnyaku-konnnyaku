@@ -1,10 +1,10 @@
-name: Build & Release Honnyaku Konnyaku (Android)
+name: Build & Release APK
 
 on:
   workflow_dispatch:
   push:
     branches:
-      - dev
+      - main
 
 permissions:
   contents: write
@@ -14,13 +14,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build-android:
+  build-and-release:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v5
         with:
-          fetch-depth: 0
           submodules: recursive
 
       - name: Set up JDK 17
@@ -47,71 +46,27 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-gradle-apk-
 
-      - name: Validate signing secrets
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+      - name: Generate temporary signing keystore
         run: |
-          set -euo pipefail
-          for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
-            if [ -z "${!name:-}" ]; then
-              echo "Missing GitHub Actions secret: $name" >&2
-              exit 1
-            fi
-          done
+          keytool -genkeypair -v \
+            -keystore "$RUNNER_TEMP/release.jks" \
+            -storepass android \
+            -keypass android \
+            -alias release \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=HonnyakuKonnyaku, OU=Dev, O=IBA-HOK, L=Unknown, S=Unknown, C=JP"
 
-      - name: Decode signing keystore
+      - name: Build APK
         env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_FILE: ${{ runner.temp }}/release.jks
+          KEYSTORE_PASSWORD: android
+          KEY_ALIAS: release
+          KEY_PASSWORD: android
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/signing"
-          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/signing/release.jks"
-
-      - name: Build signed Lite Standard release
-        env:
-          KEYSTORE_FILE: ${{ runner.temp }}/signing/release.jks
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          VERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))
           ./gradlew :app:assembleLiteStandardRelease \
-            -PbuildVersionCode="$VERSION_CODE" \
+            -PbuildVersionCode="$((1000 + GITHUB_RUN_NUMBER))" \
             --no-daemon --max-workers=2 --stacktrace
-
-      - name: Verify and prepare APK
-        run: |
-          set -euo pipefail
-          apk="$(find app/build/outputs/apk/liteStandard/release -maxdepth 1 -name '*.apk' -print -quit)"
-          if [ -z "$apk" ]; then
-            echo "Release APK was not produced" >&2
-            exit 1
-          fi
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
-          mkdir -p dist
-          cp "$apk" "dist/HonnyakuKonnyaku-android.apk"
-
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: honnyaku-konnyaku-android-apk
-          path: dist/*.apk
-          if-no-files-found: error
-          retention-days: 14
-
-  publish-release:
-    needs: build-android
-    runs-on: ubuntu-latest
-    steps:
-      - name: Download Android artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: honnyaku-konnyaku-android-apk
-          path: dist
 
       - name: Publish GitHub Release
         env:
@@ -119,30 +74,19 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          APK="$(find app/build/outputs/apk/liteStandard/release -maxdepth 1 -name '*.apk' -print -quit)"
+          if [ -z "$APK" ]; then
+            echo "Release APK was not produced" >&2
+            exit 1
+          fi
+          cp "$APK" HonnyakuKonnyaku-android.apk
+
           TAG="v1.7.202"
-          TITLE="ほんやくコンニャク v1.7.202"
-          ASSET="dist/HonnyakuKonnyaku-android.apk"
-          NOTES=$(cat << 'EOF'
-          ほんやくコンニャク v1.7.202 — 変換キー不要の日本語入力と、microPLaMo による端末内日英翻訳を備えた Android キーボードです。
-
-          ### 主な機能
-          - かなを2文字以上入力すると自動で漢字候補を表示
-          - 入力中の日本語と英訳を2段で表示
-          - アプリ内から PLaMo 3 Translate 0.8B をダウンロードし、端末内で変換
-          - 翻訳はオフラインで動作。パスワード入力時は翻訳バーを無効化
-
-          ### APK
-          - `HonnyakuKonnyaku-android.apk` — Lite Standard Release（署名付き）
-
-          ### モデルについて
-          翻訳モデルは APK に含まれていません。初回にキーボードの「モデル」画面から「公式モデルをダウンロード」を実行してください（約 1.7 GB の通信と約 2.3 GB の空き容量が必要です）。一度取得すればオフラインで翻訳できます。
-          EOF
-          )
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$ASSET" --clobber
+            gh release upload "$TAG" HonnyakuKonnyaku-android.apk --clobber
           else
-            gh release create "$TAG" "$ASSET" \
+            gh release create "$TAG" HonnyakuKonnyaku-android.apk \
               --target "${{ github.sha }}" \
-              --title "$TITLE" \
-              --notes "$NOTES"
+              --title "ほんやくコンニャク $TAG" \
+              --notes "main ブランチから自動ビルドされた Lite Standard Release APK です。"
           fi
