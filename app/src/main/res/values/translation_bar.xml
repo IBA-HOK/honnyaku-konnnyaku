@@ -2,9 +2,10 @@
     <string name="translation_direction">JA → EN</string>
     <string name="translation_off">On-device translation</string>
     <string name="translation_setup">Model</string>
-    <string name="translation_hint">Type in Japanese</string>
-    <string name="translation_missing">Select a .p3q file under Model</string>
+    <string name="translation_hint">Type Japanese to insert English directly</string>
+    <string name="translation_missing">Download the model under Model</string>
     <string name="translation_copy_hint">Tap the translation to copy</string>
+    <string name="translation_direct_hint">Translated text is inserted directly</string>
     <string name="translation_working">Translating…</string>
     <string name="translation_empty">No translation</string>
     <string name="translation_copied">Translation copied</string>

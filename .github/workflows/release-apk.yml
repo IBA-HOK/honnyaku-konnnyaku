@@ -46,22 +46,41 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-gradle-apk-
 
-      - name: Generate temporary signing keystore
-        run: |
-          keytool -genkeypair -v \
-            -keystore "$RUNNER_TEMP/release.jks" \
-            -storepass android \
-            -keypass android \
-            -alias release \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=HonnyakuKonnyaku, OU=Dev, O=IBA-HOK, L=Unknown, S=Unknown, C=JP"
 
-      - name: Build APK
+      - name: Prepare signing keystore
         env:
-          KEYSTORE_FILE: ${{ runner.temp }}/release.jks
-          KEYSTORE_PASSWORD: android
-          KEY_ALIAS: release
-          KEY_PASSWORD: android
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/signing"
+          KEYSTORE_PATH="$RUNNER_TEMP/signing/release.jks"
+          if [ -n "${KEYSTORE_BASE64:-}" ] && [ -n "${KEYSTORE_PASSWORD:-}" ] && [ -n "${KEY_ALIAS:-}" ] && [ -n "${KEY_PASSWORD:-}" ]; then
+            echo "Using configured signing keystore."
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_PATH"
+          else
+            echo "::warning::Signing secrets not configured; generating a temporary signing key. APKs signed with different keys cannot update an installed app."
+            KEYSTORE_PASSWORD="$(openssl rand -hex 24)"
+            KEY_ALIAS=release
+            KEY_PASSWORD="$KEYSTORE_PASSWORD"
+            echo "::add-mask::$KEYSTORE_PASSWORD"
+            keytool -genkeypair -noprompt \
+              -keystore "$KEYSTORE_PATH" -storetype JKS \
+              -storepass "$KEYSTORE_PASSWORD" -keypass "$KEY_PASSWORD" \
+              -alias "$KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=HonnyakuKonnyaku, OU=Dev, O=IBA-HOK, L=Unknown, S=Unknown, C=JP"
+          fi
+          {
+            echo "KEYSTORE_FILE=$KEYSTORE_PATH"
+            echo "KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+            echo "KEY_ALIAS=$KEY_ALIAS"
+            echo "KEY_PASSWORD=$KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+
+      - name: Build signed Lite Standard release
+
         run: |
           set -euo pipefail
           ./gradlew :app:assembleLiteStandardRelease \

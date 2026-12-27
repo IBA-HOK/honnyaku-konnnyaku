@@ -3,7 +3,7 @@
     <string name="translation_model_import_title">Translation model</string>
     <string name="translation_model_import_intro">Download the official model for offline translation, or import a microPLaMo .p3q file.</string>
     <string name="translation_model_import_instructions_title">Setup instructions</string>
-    <string name="translation_model_import_instructions">1. Tap “Download official model” below. It fetches PLaMo 3 Translate 0.8B directly from the official Hugging Face repository (about 1.7 GB) and converts it to an offline model on this device. Use Wi-Fi and keep this screen open.\n\n2. Alternatively, create a microPLaMo .p3q file on a computer, copy it to this device, then tap “Choose model file” and select it.\n\nThe model is checked and installed into the keyboard’s private storage. Translation itself works offline; a network connection is used only for the download.</string>
+    <string name="translation_model_import_instructions">1. Tap “Download official model” below. It fetches PLaMo 3 Translate 0.8B directly from the official Hugging Face repository (about 1.7 GB) and converts it to an offline model on this device. Wi-Fi is recommended. Downloading and conversion continue in the background even if you close this screen or switch apps.\n\n2. Alternatively, create a microPLaMo .p3q file on a computer, copy it to this device, then tap “Choose model file” and select it.\n\nThe model is checked and installed into the keyboard’s private storage. Translation itself works offline; a network connection is used only for the download.</string>
     <string name="translation_model_import_note">The official download is pinned to a specific PLaMo 3 Translate 0.8B release and verified with SHA-256 checksums. Only microPLaMo .p3q files for PLaMo 3 Translate 0.8B are supported. Incomplete or corrupted files are rejected, and the previously installed model is left unchanged. Check the model’s license before use.</string>
     <string name="translation_model_import_current_model">Current model: %1$s</string>
     <string name="translation_model_import_no_model">No translation model is installed yet.</string>
@@ -23,6 +23,8 @@
     <string name="translation_model_import_error_copy">Could not save the model. Check free storage and try again.</string>
     <string name="translation_model_import_picker_unavailable">No file picker is available on this device.</string>
     <string name="translation_model_download">Download official model</string>
+    <string name="translation_model_download_cancel">Cancel download</string>
+    <string name="translation_model_download_cancelled">Official model download cancelled.</string>
     <string name="translation_model_download_preparing">Preparing the official model download…</string>
     <string name="translation_model_download_progress">Downloading the official model… %1$d%% (%2$s / %3$s)</string>
     <string name="translation_model_converting_progress">Converting the model on this device… %1$d%%</string>
@@ -34,4 +36,8 @@
     <string name="translation_model_download_error_checksum">Downloaded file verification failed. Please try again.</string>
     <string name="translation_model_download_error_convert">Converting the model on this device failed. Check free storage and device support.</string>
     <string name="translation_model_download_error_invalid">The converted model could not be validated. Please try again.</string>
+    <string name="translation_model_notification_channel_name">Translation model download</string>
+    <string name="translation_model_notification_title">Preparing translation model</string>
+    <string name="translation_model_notification_done_title">Translation model ready</string>
+    <string name="translation_model_notification_error_title">Translation model download failed</string>
 </resources>
