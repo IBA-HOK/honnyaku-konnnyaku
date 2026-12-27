@@ -1,22 +1,20 @@
-name: Build and Release APK
+name: Build & Release Honnyaku Konnyaku (Android)
 
 on:
   workflow_dispatch:
   push:
     branches:
       - dev
-    tags:
-      - 'v*'
 
 permissions:
   contents: write
 
 concurrency:
-  group: apk-release-${{ github.ref }}
+  group: apk-release
   cancel-in-progress: false
 
 jobs:
-  release:
+  build-android:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -80,7 +78,10 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          ./gradlew :app:assembleLiteStandardRelease --no-daemon --max-workers=2 --stacktrace
+          VERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))
+          ./gradlew :app:assembleLiteStandardRelease \
+            -PbuildVersionCode="$VERSION_CODE" \
+            --no-daemon --max-workers=2 --stacktrace
 
       - name: Verify and prepare APK
         run: |
@@ -92,23 +93,56 @@ jobs:
           fi
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
           mkdir -p dist
-          cp "$apk" "dist/honnyaku-konnyaku-lite-${GITHUB_SHA::7}.apk"
+          cp "$apk" "dist/HonnyakuKonnyaku-android.apk"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: honnyaku-konnyaku-lite-${{ github.sha }}
+          name: honnyaku-konnyaku-android-apk
           path: dist/*.apk
           if-no-files-found: error
           retention-days: 14
 
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+  publish-release:
+    needs: build-android
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Android artifact
+        uses: actions/download-artifact@v4
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('dev-build-{0}', github.run_number) }}
-          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('ほんやくコンニャク dev build {0}', github.run_number) }}
-          prerelease: ${{ !startsWith(github.ref, 'refs/tags/') }}
-          generate_release_notes: true
-          files: dist/*.apk
+          name: honnyaku-konnyaku-android-apk
+          path: dist
+
+      - name: Publish GitHub Release
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          TAG="v1.7.202"
+          TITLE="ほんやくコンニャク v1.7.202"
+          ASSET="dist/HonnyakuKonnyaku-android.apk"
+          NOTES=$(cat << 'EOF'
+          ほんやくコンニャク v1.7.202 — 変換キー不要の日本語入力と、microPLaMo による端末内日英翻訳を備えた Android キーボードです。
+
+          ### 主な機能
+          - かなを2文字以上入力すると自動で漢字候補を表示
+          - 入力中の日本語と英訳を2段で表示
+          - アプリ内から PLaMo 3 Translate 0.8B をダウンロードし、端末内で変換
+          - 翻訳はオフラインで動作。パスワード入力時は翻訳バーを無効化
+
+          ### APK
+          - `HonnyakuKonnyaku-android.apk` — Lite Standard Release（署名付き）
+
+          ### モデルについて
+          翻訳モデルは APK に含まれていません。初回にキーボードの「モデル」画面から「公式モデルをダウンロード」を実行してください（約 1.7 GB の通信と約 2.3 GB の空き容量が必要です）。一度取得すればオフラインで翻訳できます。
+          EOF
+          )
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ASSET" --clobber
+          else
+            gh release create "$TAG" "$ASSET" \
+              --target "${{ github.sha }}" \
+              --title "$TITLE" \
+              --notes "$NOTES"
+          fi

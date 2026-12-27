@@ -35,7 +35,7 @@ adb push translation.p3q /sdcard/Download/
 
 ## GitHub Actions で自動 APK リリース
 
-`.github/workflows/release-apk.yml` が `dev` ブランチへの push、`v*` タグの push、または手動実行（Actions → Build and Release APK）で **Lite Standard の署名付き Release APK** をビルドし、GitHub Release と Actions の成果物へアップロードします。`dev` のビルドは `dev-build-<実行番号>` という prerelease タグになります。
+`.github/workflows/release-apk.yml` が `dev` ブランチへの push または手動実行（Actions → Build & Release Honnyaku Konnyaku (Android)）で **Lite Standard の署名付き Release APK** をビルドします。microPLaMo と同じく、ビルド後に `v1.7.202` の GitHub Release へ `HonnyakuKonnyaku-android.apk` をアップロードし、既存リリースがある場合は `--clobber` で同じタグの成果物を差し替えます。ビルドごとに Android の versionCode は自動採番されます。次回リリース時は workflow 内の `TAG` / `TITLE` / リリースノートを更新してください。
 
 リポジトリの **Settings → Secrets and variables → Actions** に、次の 4 つの Repository secrets を登録してください。
 
@@ -59,7 +59,7 @@ gh secret set KEY_ALIAS --body "honnyaku"
 gh secret set KEY_PASSWORD
 ```
 
-`GITHUB_TOKEN` は GitHub が自動提供するため設定不要です。既存の `Android Release CI` は重い upstream 検証用として残し、自動タグリリースはこの新しいワークフローに任せています。ローカルで署名付き Release APK を作る場合は、`local.properties` の `KEYSTORE_FILE`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD` を設定するか、同名の環境変数を指定して `./gradlew :app:assembleLiteStandardRelease` を実行します。
+`GITHUB_TOKEN` は GitHub が自動提供するため設定不要です。既存の `Android Release CI` は重い upstream 検証用として残し、自動リリースはこの新しいワークフローに任せています。ローカルで署名付き Release APK を作る場合は、`local.properties` の `KEYSTORE_FILE`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD` を設定するか、同名の環境変数を指定して `./gradlew :app:assembleLiteStandardRelease` を実行します。
 
 ---
 

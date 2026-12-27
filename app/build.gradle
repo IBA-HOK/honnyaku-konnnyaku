@@ -39,6 +39,10 @@ android {
         localProperties[key] ?: System.getenv(key)
     }
     def releaseKeystore = signingValue('KEYSTORE_FILE')
+    def buildVersionCode = project.hasProperty('buildVersionCode')
+        ? project.property('buildVersionCode').toString().toInteger()
+        : 999
+    def buildVersionName = project.findProperty('buildVersionName')?.toString() ?: "1.7.202"
 
     signingConfigs {
         release {
@@ -55,8 +59,8 @@ android {
         applicationId "com.ibahok.honnyakukonnyaku"
         minSdk 24
         targetSdk 37
-        versionCode 999
-        versionName "1.7.202"
+        versionCode buildVersionCode
+        versionName buildVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 
         externalNativeBuild {
