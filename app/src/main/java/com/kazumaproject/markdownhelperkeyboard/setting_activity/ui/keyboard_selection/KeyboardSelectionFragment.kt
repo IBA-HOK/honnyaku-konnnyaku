@@ -35,6 +35,7 @@ import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.keyboardSe
 import com.kazumaproject.markdownhelperkeyboard.repository.KeyboardRepository
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.CommonPreferenceFragment
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.ResponsiveSettingsLayout
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.navigateSafely
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
@@ -77,6 +78,7 @@ class KeyboardSelectionFragment : Fragment() {
         return binding.root
     }
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        ResponsiveSettingsLayout.applyCenteredMaxWidth(binding.root)
         adapter = KeyboardSelectionAdapter(
             onStartDrag = { itemTouchHelper.startDrag(it) },
             onToggle = { type, enabled ->
@@ -182,6 +184,7 @@ class KeyboardSelectionFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        ResponsiveSettingsLayout.detach(_binding?.root)
         itemTouchHelper.attachToRecyclerView(null)
         binding.keyboardSelectionView.adapter = null
         _binding = null
@@ -191,10 +194,12 @@ class KeyboardSelectionFragment : Fragment() {
 
 fun Context.getKeyboardDisplayName(keyboardType: KeyboardType): String = getString(when (keyboardType) {
     KeyboardType.TENKEY -> R.string.settings_keyboard_tenkey
+    KeyboardType.ADAPTIVE_TENKEY -> R.string.fit_tenkey_title
     KeyboardType.MORSE -> R.string.morse_title
     KeyboardType.GOJUON -> R.string.keyboard_type_gojuon
     KeyboardType.QWERTY -> R.string.settings_keyboard_qwerty
     KeyboardType.ROMAJI -> R.string.settings_keyboard_romaji
+    KeyboardType.ADAPTIVE_QWERTY -> R.string.fit_qwerty_title
     KeyboardType.SUMIRE -> R.string.settings_keyboard_sumire
     KeyboardType.CUSTOM -> R.string.category_custom_keyboard_title
     KeyboardType.SPLIT -> R.string.split_keyboard_title

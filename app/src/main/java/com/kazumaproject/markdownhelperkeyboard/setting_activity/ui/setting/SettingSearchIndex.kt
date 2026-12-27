@@ -43,7 +43,7 @@ object SettingSearchIndex {
         "external_mozc_prediction_enable_preference" to "外部Mozc辞書",
         "flick_input_only_preference" to "フリック・トグル入力",
         "floating_cursor_enabled" to "カーソル・トラックパッドフロート",
-        "henkan_delete_key_action_preference" to "候補ハイライト時の削除キー動作",
+        "henkan_delete_tap_action" to "候補選択中の削除キーで前の候補に戻す",
         "hide_candidate_password_preference" to "パスワード入力時の変換候補",
         "incremental_conversion_session_preference" to "セッション型変換エンジン",
         "japanese_prediction_enable_preference" to "日本語の予測変換",
@@ -69,6 +69,7 @@ object SettingSearchIndex {
         "shortcut_toolbar_integrated_in_suggestion_preference" to "ショートカットを候補欄に統合",
         "shortcut_toolbar_visibility_preference" to "ショートカットツールバー",
         "show_learned_candidates_in_incognito_preference" to "シークレットモード中の学習済み候補",
+        "sumire_english_shift_mode_preference" to "英語入力のシフトキー",
         "sumire_keymap_guide_english" to "英語モードのキーガイド",
         "sumire_keymap_guide_japanese" to "日本語モードのキーガイド",
         "sumire_keymap_guide_number" to "数字モードのキーガイド",
@@ -77,6 +78,7 @@ object SettingSearchIndex {
         "symbol_emoji_prediction_enable_preference" to "記号・絵文字・顔文字",
         "system_dictionary_prediction_enable_preference" to "システム辞書の予測変換",
         "system_user_dictionary_prediction_enable_preference" to "システムユーザー辞書",
+        "tenkey_english_shift_mode_preference" to "英語入力のシフトキー",
         "tenkey_keymap_guide" to "日本語モードのキーガイド",
         "tenkey_keymap_guide_english" to "英語モードのキーガイド",
         "tenkey_keymap_guide_number" to "数字モードのキーガイド",
@@ -91,6 +93,15 @@ object SettingSearchIndex {
     )
 
     private val extraKeywordsByKey = mapOf(
+        AppPreference.CONVERSION_KEEP_COMPOSING_TEXT_KEY to listOf(
+            "iPhone", "iOS", "composingText", "未確定文字", "確定まで", "入力欄", "変換キー",
+            "次候補", "プレビュー", "書き換えない", "そのまま", "既存優先",
+            "keep composing", "composing text", "preview", "confirm", "iphone",
+        ),
+        "henkan_delete_tap_action" to listOf(
+            "候補ハイライト時の削除キー動作", "変換解除", "変換モード", "変換を取り消す", "長押し", "前の候補",
+            "cancel conversion", "previous candidate", "long press",
+        ),
         "candidate_fullscreen_button_visibility_preference" to listOf(
             "fullscreen", "full screen", "expand", "button", "arrow", "candidate",
             "全画面", "展開", "ボタン", "矢印", "下矢印", "候補一覧", "変換候補", "切り替え",
@@ -102,6 +113,10 @@ object SettingSearchIndex {
         "zero_query_toggle_visibility_preference" to listOf(
             "zero query", "next word", "toggle", "shortcut toolbar", "icon", "hide",
             "後続語", "続きの候補", "切り替え", "切替", "アイコン", "非表示", "ショートカット", "ツールバー",
+        ),
+        "zero_query_include_particles_and_punctuation_preference" to listOf(
+            "zero query", "next word", "particle", "punctuation", "period", "comma", "gboard",
+            "後続語", "続きの候補", "助詞", "句読点", "句点", "読点", "は", "が", "を", "まる", "てん",
         ),
         "learn_dictionary_strength_preference" to listOf(
             "learning", "learn", "strength", "dictionary", "high", "medium", "low", "off",
@@ -480,6 +495,8 @@ object SettingSearchIndex {
         add(PreferenceXmlSource(R.xml.pref_general_info, R.id.generalInfoPreferenceFragment, SettingCategory.APP_INFO))
         add(PreferenceXmlSource(R.xml.pref_advanced, R.id.advancedPreferenceFragment, SettingCategory.ADVANCED))
         add(PreferenceXmlSource(R.xml.pref_kana, R.id.kanaPreferenceFragment, SettingCategory.INPUT_METHOD))
+        add(PreferenceXmlSource(R.xml.pref_fit_tenkey, R.id.fitTenkeyPreferenceFragment, SettingCategory.INPUT_METHOD))
+        add(PreferenceXmlSource(R.xml.pref_fit_qwerty, R.id.fitQwertyPreferenceFragment, SettingCategory.INPUT_METHOD))
         add(PreferenceXmlSource(R.xml.pref_morse, R.id.morsePreferenceFragment, SettingCategory.MORSE))
         add(PreferenceXmlSource(R.xml.pref_gojuon, R.id.gojuonPreferenceFragment, SettingCategory.INPUT_METHOD))
         add(PreferenceXmlSource(R.xml.pref_qwerty, R.id.qwertyPreferenceFragment, SettingCategory.INPUT_METHOD))

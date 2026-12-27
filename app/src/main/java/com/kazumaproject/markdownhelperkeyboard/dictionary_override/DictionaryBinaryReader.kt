@@ -451,8 +451,19 @@ class DictionaryBinaryReader @Inject constructor(
         ) {
             return null
         }
-        return compactBundledSystemDictionary()?.get(CompactDictionaryKind.SYSTEM)
+        return loadBundledSystemTripleForReadingEstimation()
     }
+
+    /**
+     * Loads the bundled compact `SYSTEM` triple for reverse reading estimation even when an
+     * external system dictionary override is active, because `system_reverse.kdr1` is paired with
+     * the bundled `system.compact.kdict`.
+     */
+    fun loadBundledSystemTripleForReadingEstimation(): CompactDictionaryTriple? =
+        compactBundledSystemDictionary()?.get(CompactDictionaryKind.SYSTEM)
+
+    fun loadBundledSingleKanjiTripleForReadingEstimation(): CompactDictionaryTriple? =
+        compactBundledSystemDictionary()?.get(CompactDictionaryKind.SINGLE_KANJI)
 
     fun loadCompactReverseSystemIndex(): ReverseDictionaryIndex? {
         if (resolver.shouldUseOverride(DictionaryFileKey.SYSTEM_TANGO) ||
@@ -461,6 +472,10 @@ class DictionaryBinaryReader @Inject constructor(
         ) {
             return null
         }
+        return loadBundledReverseSystemIndexForReadingEstimation()
+    }
+
+    fun loadBundledReverseSystemIndexForReadingEstimation(): ReverseDictionaryIndex? {
         if (compactReverseSystemIndexLoadAttempted) return compactReverseSystemIndexCache
         return synchronized(compactReverseSystemLock) {
             if (compactReverseSystemIndexLoadAttempted) return@synchronized compactReverseSystemIndexCache
@@ -551,6 +566,33 @@ class DictionaryBinaryReader @Inject constructor(
         !hasEnabledOptionalBundledCategories() ||
             resolver.isBundledAssetReadyForFastMmap(COMPACT_CLASSIFIED_DICTIONARY_ASSET)
 
+    internal fun openBundledSystemMmapDescriptor(): DictionarySourceResolver.MappedAssetDescriptor? =
+        resolver.openBundledAssetMmapDescriptor(COMPACT_SYSTEM_DICTIONARY_ASSET)
+
+    internal fun openBundledClassifiedMmapDescriptor(
+        requireFastMmapReady: Boolean = false,
+    ): DictionarySourceResolver.MappedAssetDescriptor? {
+        if (requireFastMmapReady && !isBundledClassifiedCacheReadyForFastMmap()) return null
+        return resolver.openBundledAssetMmapDescriptor(COMPACT_CLASSIFIED_DICTIONARY_ASSET)
+    }
+
+    internal fun shouldUseOverrideCategory(category: DictionaryCategory): Boolean =
+        resolver.shouldUseOverrideCategory(category)
+
+    internal fun loadCustomPosTableOverrideOrNull(): Pair<ShortArray, ShortArray>? {
+        if (!resolver.shouldUseOverride(DictionaryFileKey.POS_TABLE)) return null
+        val pt = loadPosTable()
+        return pt.leftIds to pt.rightIds
+    }
+
+    internal fun releaseClassifiedCache() {
+        synchronized(compactClassifiedLock) {
+            compactClassifiedCache = null
+            compactClassifiedBufferCache = null
+            compactClassifiedBufferLoadAttempted = false
+        }
+    }
+
     internal suspend fun prepareBundledClassifiedCache(): Boolean {
         if (!hasEnabledOptionalBundledCategories()) return false
         resolver.prepareBundledAssetCache(listOf(COMPACT_CLASSIFIED_DICTIONARY_ASSET))
@@ -559,7 +601,12 @@ class DictionaryBinaryReader @Inject constructor(
 
     internal suspend fun prepareBundledCoreCache(): Boolean {
         if (!hasActiveBundledCoreCategory()) return false
-        resolver.prepareBundledAssetCache(listOf(COMPACT_SYSTEM_DICTIONARY_ASSET))
+        resolver.prepareBundledAssetCache(
+            listOf(
+                COMPACT_SYSTEM_DICTIONARY_ASSET,
+                ReverseDictionaryIndex.ASSET_PATH,
+            ),
+        )
         return true
     }
 
@@ -735,15 +782,10 @@ class DictionaryBinaryReader @Inject constructor(
     }
 
     private fun registerNativeSystemMmapOpener(triple: CompactDictionaryTriple) {
-        ConverterNativeBridge.registerBundledSystemMmapOpener(triple.yomiTrie) {
-            resolver.openBundledAssetMmapDescriptor(COMPACT_SYSTEM_DICTIONARY_ASSET)?.use { desc ->
-                ConverterNativeBridge.nativeOpenMappedSystemDictionary(
-                    fd = desc.fd,
-                    offset = desc.offset,
-                    length = desc.length,
-                )
-            } ?: 0L
-        }
+        ConverterNativeBridge.registerBundledSystemMmapOpener(
+            triple.yomiTrie,
+            buildSystemMmapOpener(resolver),
+        )
     }
 
     private data class CompactClassifiedCache(
@@ -786,6 +828,16 @@ class DictionaryBinaryReader @Inject constructor(
             ENGLISH_TOKEN_ASSET, ENGLISH_GRAMMAR_ASSET,
         )
         private val ZIP_SIGNATURE = byteArrayOf(0x50, 0x4B, 0x03, 0x04)
+
+        private fun buildSystemMmapOpener(resolver: DictionarySourceResolver): () -> Long = {
+            resolver.openBundledAssetMmapDescriptor(COMPACT_SYSTEM_DICTIONARY_ASSET)?.use { desc ->
+                ConverterNativeBridge.nativeOpenMappedSystemDictionary(
+                    fd = desc.fd,
+                    offset = desc.offset,
+                    length = desc.length,
+                )
+            } ?: 0L
+        }
 
         fun openZipAwareObject(input: InputStream, debugName: String): ObjectInputStream =
             ObjectInputStream(BufferedInputStream(openZipAwareRaw(input, debugName)))

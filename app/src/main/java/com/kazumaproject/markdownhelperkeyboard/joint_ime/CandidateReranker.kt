@@ -3,7 +3,7 @@ package com.kazumaproject.markdownhelperkeyboard.joint_ime
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLattice
 
-/** Provenance bucket inside the unified Layer A + Layer B candidate pool (max K=12). */
+/** Provenance bucket inside the unified Layer A + Layer B candidate pool (scalable K up to 32). */
 enum class CandidatePoolBucket {
     LAYER_A_BASE,
     LAYER_A_TAIL_PREDICTION,
@@ -90,6 +90,18 @@ interface ProseLmScorer {
         candidates = candidates,
         style = style,
         timeoutMs = timeoutMs,
+    )
+
+    /** Non-final beam steps never include the text after the cursor. */
+    suspend fun scoreBeamPrefix(
+        leftContext: String,
+        rawInput: String,
+        candidates: List<String>,
+        style: String,
+        timeoutMs: Long,
+        expectedRevision: Long,
+    ): ProseScoreResult? = scoreCandidates(
+        leftContext, "", rawInput, candidates, style, timeoutMs, expectedRevision,
     )
 
     /** Lock-free cooperative cancellation signal for any in-flight [scoreCandidates] call. */
@@ -189,6 +201,7 @@ interface CandidateReranker {
         style: String = "",
         chunkLattice: ChunkLattice?,
         timeoutMs: Long = BunsetsuNazunaBeamDecoder.DEFAULT_TIMEOUT_MS,
+        expectedRevision: Long = 0L,
     ): List<Candidate> = emptyList()
 
     /**
@@ -202,6 +215,7 @@ interface CandidateReranker {
         style: String = "",
         chunkLattice: ChunkLattice?,
         timeoutMs: Long = BunsetsuNazunaBeamDecoder.DEFAULT_TIMEOUT_MS,
+        expectedRevision: Long = 0L,
     ): BunsetsuNazunaBeamDecoder.BeamDecodeResult = BunsetsuNazunaBeamDecoder.BeamDecodeResult(
         candidates = decodeChunkLattice(
             leftContext = leftContext,
@@ -210,21 +224,16 @@ interface CandidateReranker {
             style = style,
             chunkLattice = chunkLattice,
             timeoutMs = timeoutMs,
+            expectedRevision = expectedRevision,
         ),
         elapsedMs = 0.0,
         timedOut = false,
     )
 
     companion object {
-        /**
-         * Async/inline rerank safety ceiling (ms). Typical latency with K<=8 & prefix-tree sharing
-         * on Pixel 6 is ~25-55ms, spiking to ~110-140ms when Tensor G1 clocks down to LITTLE cores.
-         * 300ms eliminates sporadic timeout fallbacks on identical readings, while any newer
-         * keystroke still supersedes/discards in-flight work immediately.
-         */
-        const val DEFAULT_TIMEOUT_MS: Long = 300L
-        /** Single-paint inline rerank ceiling (ms) so typing never stalls on thermal spikes. */
-        const val INLINE_TIMEOUT_MS: Long = 150L
+        /** Native zero disables the deadline, while a newer input revision still cancels scoring. */
+        const val DEFAULT_TIMEOUT_MS: Long = 0L
+        const val INLINE_TIMEOUT_MS: Long = DEFAULT_TIMEOUT_MS
         const val MAX_LEFT_CONTEXT_CHARS: Int = 64
         const val MAX_RIGHT_CONTEXT_CHARS: Int = 24
         /**
@@ -270,6 +279,12 @@ interface CandidateReranker {
             isProseMode: Boolean,
         ): Boolean {
             if (precomputedSurfaces.isEmpty() || candidateSurfaces.isEmpty()) return false
+            // Native PROSE two-stage right-context evaluation (`k_total >= 12`) returns exact
+            // Stage-2 scores only for the shortlisted subset and approximate fallback scores for
+            // pruned leaves, which must never enter 1-anchor offset calibration.
+            if (isProseMode && clippedRight.isNotEmpty() && precomputedSurfaces.size >= 12) {
+                return false
+            }
             var maxCandBytes = 0
             for (s in precomputedSurfaces) {
                 val b = s.toByteArray(Charsets.UTF_8).size
@@ -483,10 +498,11 @@ class ProseBayesianCandidateReranker(
                 FloatArray(candidates.size) { i -> precomputedLmScores.getValue(surfaces[i]) }
             } else if (reusedIndices.size >= 2) {
                 // `reranker.cpp` hoists each batch's shared token prefix `C` into `prefix_tokens`,
-                // shifting all scores in that batch by `-log P(C | prefix)`. Include one reused
-                // anchor surface in the missing-surfaces batch to measure the exact offset delta
-                // `shift = anchorNew - anchorOld`, preserving every pairwise score delta bit-for-bit.
-                val anchorIdx = reusedIndices[0]
+                // shifting all scores in that batch by `-log P(C | prefix)`. Include the highest-LM
+                // reused anchor surface at index 0 of the missing-surfaces batch (guaranteed to be
+                // exact even if two-stage right-context shortlisting triggers) to measure the exact
+                // offset delta `shift = anchorNew - anchorOld`.
+                val anchorIdx = reusedIndices.maxBy { idx -> precomputedLmScores.getValue(surfaces[idx]) }
                 val anchorSurface = surfaces[anchorIdx]
                 val anchorOld = precomputedLmScores.getValue(anchorSurface)
                 val querySurfaces = ArrayList<String>(missingSurfaces.size + 1).apply {
@@ -593,6 +609,7 @@ class ProseBayesianCandidateReranker(
         style: String,
         chunkLattice: ChunkLattice?,
         timeoutMs: Long,
+        expectedRevision: Long,
     ): List<Candidate> = decodeChunkLatticeWithScores(
         leftContext = leftContext,
         rightContext = rightContext,
@@ -600,6 +617,7 @@ class ProseBayesianCandidateReranker(
         style = style,
         chunkLattice = chunkLattice,
         timeoutMs = timeoutMs,
+        expectedRevision = expectedRevision,
     ).candidates
 
     override suspend fun decodeChunkLatticeWithScores(
@@ -609,6 +627,7 @@ class ProseBayesianCandidateReranker(
         style: String,
         chunkLattice: ChunkLattice?,
         timeoutMs: Long,
+        expectedRevision: Long,
     ): BunsetsuNazunaBeamDecoder.BeamDecodeResult {
         if (!scorer.isLoaded || chunkLattice == null) {
             return BunsetsuNazunaBeamDecoder.BeamDecodeResult(emptyList(), 0.0, false)
@@ -621,6 +640,7 @@ class ProseBayesianCandidateReranker(
             rawInput = rawInput,
             style = style,
             timeoutMs = timeoutMs,
+            expectedRevision = expectedRevision,
         )
     }
 }

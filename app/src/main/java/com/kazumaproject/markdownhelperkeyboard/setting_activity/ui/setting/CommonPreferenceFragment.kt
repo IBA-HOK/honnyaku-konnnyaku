@@ -952,6 +952,7 @@ open class CommonPreferenceFragment : AsyncPreferenceFragment() {
                 true
             }
         }
+        syncVibrationPreferenceSummary()
 
         findPreference<Preference>("long_press_timeout_preference")?.apply {
             updateLongPressTimeoutSummary()
@@ -1054,6 +1055,7 @@ open class CommonPreferenceFragment : AsyncPreferenceFragment() {
             "setting_route_operation_feedback" to R.id.operationFeedbackPreferenceFragment,
             "setting_route_general_info" to R.id.generalInfoPreferenceFragment,
             "setting_route_release_notes" to R.id.releaseNotesFragment,
+            "setting_route_usability_onboarding" to R.id.usabilityOnboardingFragment,
             "setting_route_advanced" to R.id.advancedPreferenceFragment,
             "setting_route_legacy_settings" to R.id.settingMainFragment,
             "setting_route_keyboard_theme" to R.id.keyboardThemeFragment,
@@ -1094,7 +1096,7 @@ open class CommonPreferenceFragment : AsyncPreferenceFragment() {
         findPreference<SwitchPreferenceCompat>("live_conversion_preference")?.isChecked =
             appPreference.live_conversion_preference == true
         findPreference<SeekBarPreference>("live_conversion_start_length_preference")?.value =
-            appPreference.live_conversion_start_length_preference ?: 1
+            appPreference.live_conversion_start_length_preference ?: 2
         val guideSettings = com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.ComposingGuideSettings(
             androidx.preference.PreferenceManager.getDefaultSharedPreferences(requireContext()))
         findPreference<ListPreference>("composing_guide_display_mode")?.isEnabled = guideSettings.textEnabled && guideSettings.enabled
@@ -1105,6 +1107,7 @@ open class CommonPreferenceFragment : AsyncPreferenceFragment() {
         }
         syncDefaultEmojiSkinTonePreference()
         updateCursorMoveTargetPairsSummary()
+        syncVibrationPreferenceSummary()
     }
 
     // リーク対策: RecyclerViewの参照を断ち切る
@@ -1283,6 +1286,26 @@ open class CommonPreferenceFragment : AsyncPreferenceFragment() {
             } else {
                 getString(R.string.key_sound_volume_percent, value)
             }
+    }
+
+    private fun syncVibrationPreferenceSummary() {
+        val ctx = context ?: return
+        val vibrationPref =
+            findPreference<SwitchPreferenceCompat>(AppPreference.VIBRATION_KEY) ?: return
+        val suppressed = com.kazumaproject.markdownhelperkeyboard.ime_service.feedback
+            .KeyVibrationFeedbackController
+            .inspectSystemSnapshot(ctx)
+            .detectSuppressionReason() != null
+        val targetSummaryOn = getString(
+            if (suppressed) {
+                R.string.vibration_summary_on_suppressed_by_system
+            } else {
+                R.string.vibration_summary_on
+            }
+        )
+        if (vibrationPref.summaryOn != targetSummaryOn) {
+            vibrationPref.summaryOn = targetSummaryOn
+        }
     }
 
     private fun updateLongPressTimeoutSummary() {

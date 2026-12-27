@@ -1,0 +1,12 @@
+<resources>
+    <string name="translation_direction">日→英</string>
+    <string name="translation_off">端末内翻訳</string>
+    <string name="translation_setup">モデル</string>
+    <string name="translation_hint">日本語を入力してください</string>
+    <string name="translation_missing">「モデル」から .p3q を選択</string>
+    <string name="translation_copy_hint">英訳をタップしてコピー</string>
+    <string name="translation_working">翻訳中…</string>
+    <string name="translation_empty">訳文がありません</string>
+    <string name="translation_copied">英訳をコピーしました</string>
+    <string name="translation_failed">モデルと対応端末を確認してください</string>
+</resources>

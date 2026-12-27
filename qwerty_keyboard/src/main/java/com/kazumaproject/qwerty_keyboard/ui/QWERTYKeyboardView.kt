@@ -65,6 +65,7 @@ import com.kazumaproject.core.data.popup.QwertyPopupViewStyleSet
 import com.kazumaproject.core.data.qwerty.CapsLockState
 import com.kazumaproject.core.data.qwerty.QWERTYKeys
 import com.kazumaproject.core.data.qwerty.VariationInfo
+import com.kazumaproject.core.domain.extensions.disableAnimations
 import com.kazumaproject.core.domain.extensions.dpToPx
 import com.kazumaproject.core.domain.extensions.setBorder
 import com.kazumaproject.core.domain.extensions.setDrawableAlpha
@@ -381,6 +382,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         height: Int,
         xOffset: Int,
         yOffset: Int,
+        clampHorizontal: Boolean = false,
     ): Boolean {
         val host = rootView as? ViewGroup ?: return false
         if (!geometry.isDefault || host.width <= 0 || host.height <= 0 || !isAttachedToWindow) return false
@@ -388,17 +390,23 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         host.getLocationInWindow(previewRootLoc)
         val rawLeft = (previewAnchorLoc[0] - previewRootLoc[0]) + xOffset
         val relTop = (previewAnchorLoc[1] - previewRootLoc[1]) + anchor.height + yOffset
-        // Do not clamp horizontally; overhanging edge-key previews (e.g. Cupertino stem on
+        // Do not clamp horizontally for skins; overhanging edge-key previews (e.g. Cupertino stem on
         // floating keyboards) must fall back to PopupWindow so the stem stays aligned with the key.
-        if (rawLeft < 0 || rawLeft + width > host.width || relTop < 0 || relTop + height > host.height) {
+        if (width > host.width || relTop < 0 || relTop + height > host.height) {
             return false
+        }
+        val left = if (clampHorizontal) {
+            rawLeft.coerceIn(0, (host.width - width).coerceAtLeast(0))
+        } else {
+            if (rawLeft < 0 || rawLeft + width > host.width) return false
+            rawLeft
         }
         (content.parent as? ViewGroup)?.removeView(content)
         content.measure(
             MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
             MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
         )
-        content.layout(rawLeft, relTop, rawLeft + width, relTop + height)
+        content.layout(left, relTop, left + width, relTop + height)
         host.overlay.add(content)
         keyPreviewOverlays[pointerId] = ActiveOverlayPreview(host = host, view = content, holder = holder)
         return true
@@ -692,6 +700,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         super.onVisibilityChanged(changedView, visibility)
         if (visibility != View.VISIBLE || !isShown) {
             dismissKeyPreview(defer = false)
+            dismissVariationPopup(defer = false)
             if (changedView == this) {
                 notifyQwertyTouchCanceledForActivePointers(KeyTouchCancelReason.ViewHidden)
                 setCursorMode(false)
@@ -705,6 +714,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         super.onWindowVisibilityChanged(visibility)
         if (visibility != View.VISIBLE) {
             dismissKeyPreview(defer = false)
+            dismissVariationPopup(defer = false)
         }
     }
 
@@ -982,6 +992,11 @@ class QWERTYKeyboardView @JvmOverloads constructor(
                 keySpace.background = skin.keyDrawable(resources, qwerty = true,
                     role = com.kazumaproject.core.ui.skin.SkinKeyRole.SPACE)
                 keySpace.setTextColor(skin.palette.spaceText)
+                if (skin.hasActionKey) {
+                    keyReturn.background = skin.keyDrawable(resources, qwerty = true,
+                        role = com.kazumaproject.core.ui.skin.SkinKeyRole.ACTION)
+                    keyReturn.setTextColor(skin.palette.actionText)
+                }
             }
         }
     }
@@ -3103,15 +3118,30 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         if (isTablet) return
         if (!showPopupView) return
         dismissKeyPreview(pointerId = if (independentMultiTouchForCurrentGesture) pointerId else null)
-        KeyboardSkinRegistry.find(keyboardSkinId)?.let { skin ->
+        KeyboardSkinRegistry.find(keyboardSkinId.popupSkinId)?.let { skin ->
             val label = (view as? android.widget.TextView)?.text?.toString().orEmpty()
             if (label.isEmpty()) return
             val location = IntArray(2).also(view::getLocationOnScreen)
             val geometry = skin.keyPreview(resources, view.width, view.height, location[0],
                 resources.displayMetrics.widthPixels, view.top > binding.keyQ.top) ?: return@let
-            val w = geometry.width
-            val h = geometry.height
-            val xOffset = geometry.xOffset
+            val scalePercent = keyPreviewPopupStyle.sizeScalePercent.coerceIn(50, 200)
+            val scale = scalePercent / 100f
+            val w = if (scalePercent == 100) geometry.width else (geometry.width * scale).toInt().coerceAtLeast(1)
+            val h = if (scalePercent == 100) geometry.height else (geometry.height * scale).toInt().coerceAtLeast(1)
+            val xOffset = if (scalePercent == 100) {
+                geometry.xOffset
+            } else {
+                val screenWidth = resources.displayMetrics.widthPixels
+                val unscaledRightEdge = geometry.xOffset == view.width - geometry.width
+                val desiredXOffset = when {
+                    keyboardSkinId == KeyboardSkinId.CUPERTINO_CLASSIC -> -(w - view.width) / 2
+                    geometry.xOffset == 0 && !unscaledRightEdge -> 0
+                    unscaledRightEdge && geometry.xOffset != 0 -> view.width - w
+                    else -> -(w - view.width) / 2
+                }
+                desiredXOffset.coerceIn(-location[0], (screenWidth - location[0] - w).coerceAtLeast(-location[0]))
+            }
+            val yOffset = if (scalePercent == 100) geometry.yOffset else geometry.yOffset + geometry.height - h
             val holder = skinPreviewPool.removeFirstOrNull()?.takeIf { it.generation == previewPoolGeneration }
                 ?: run {
                     val tv = android.widget.TextView(context).apply {
@@ -3122,7 +3152,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
                     val pop = PopupWindow(tv, w, h, false).apply {
                         isTouchable = false
                         elevation = 0f
-                        animationStyle = 0
+                        disableAnimations()
                     }
                     PooledSkinPreview(pop, tv, previewPoolGeneration)
                 }
@@ -3136,21 +3166,38 @@ class QWERTYKeyboardView @JvmOverloads constructor(
             }
             content.setPadding(0, 0, 0, 0)
             skin.configurePreviewText(content)
-            val shift = ((-xOffset + view.width / 2f) - w / 2f) * .2f
-            content.setPadding((shift * 2).toInt().coerceAtLeast(0), content.paddingTop, (-shift * 2).toInt().coerceAtLeast(0), 0)
-            content.background = geometry.background
             if (holder.lastFontSnapshot != keyboardFontSnapshot) {
                 KeyboardFontApplicator.apply(content, keyboardFontSnapshot)
                 holder.lastFontSnapshot = keyboardFontSnapshot
             }
+            val shift = ((-xOffset + view.width / 2f) - w / 2f) * .2f
+            val capBottomRatio = if (keyboardSkinId == KeyboardSkinId.CUPERTINO_CLASSIC) 0.68f else 0.50f
+            if (scalePercent < 100) {
+                // Cupertino sets a fixed font size on each bind. Fit the actual label in
+                // the reduced cap after applying the keyboard font and edge offset.
+                val available = (w - kotlin.math.abs(shift * 2f) - 2f).coerceAtLeast(1f)
+                val labelWidth = content.paint.measureText(content.text.toString()).coerceAtLeast(1f)
+                val lineHeight = content.paint.fontSpacing.coerceAtLeast(1f)
+                val fit = minOf(1f, available / labelWidth, h * capBottomRatio / lineHeight)
+                if (fit < 1f) content.setTextSize(TypedValue.COMPLEX_UNIT_PX, content.textSize * fit)
+            }
+            val topPadding = if (scalePercent == 100) {
+                content.paddingTop
+            } else {
+                val glyphHeight = content.paint.fontMetricsInt.let { it.descent - it.ascent }
+                val maxTopPadding = (h * capBottomRatio - glyphHeight).toInt().coerceAtLeast(0)
+                (content.paddingTop * scale).toInt().coerceIn(0, maxTopPadding)
+            }
+            content.setPadding((shift * 2).toInt().coerceAtLeast(0), topPadding, (-shift * 2).toInt().coerceAtLeast(0), 0)
+            content.background = geometry.background
             skin.showPopup(content)
-            if (tryShowKeyPreviewInWindowOverlay(view, pointerId, content, holder, w, h, xOffset, geometry.yOffset)) {
+            if (tryShowKeyPreviewInWindowOverlay(view, pointerId, content, holder, w, h, xOffset, yOffset)) {
                 return
             }
             val popup = holder.popup
             if (popup.width != w) popup.width = w
             if (popup.height != h) popup.height = h
-            popup.showAsDropDown(view, xOffset, geometry.yOffset)
+            popup.showAsDropDown(view, xOffset, yOffset)
             activePreviewHolders[popup] = holder
             keyPreviewPopups[pointerId] = popup
             return
@@ -3165,6 +3212,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
                     isTouchable = false
                     isFocusable = false
                     elevation = 6f
+                    disableAnimations()
                 }
                 PooledDefaultPreview(pop, pv, tv, iv, previewPoolGeneration)
             }
@@ -3235,7 +3283,11 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         val popupHeight = ((view.height * 2 + 64) * scale).toInt().coerceAtLeast(1)
         val xOffset = -((popupWidth - view.width) / 2)
         val yOffset = -popupHeight
-        if (tryShowKeyPreviewInWindowOverlay(view, pointerId, popupView, holder, popupWidth, popupHeight, xOffset, yOffset)) {
+        if (tryShowKeyPreviewInWindowOverlay(
+                view, pointerId, popupView, holder, popupWidth, popupHeight, xOffset, yOffset,
+                clampHorizontal = true
+            )
+        ) {
             return
         }
         val popup = holder.popup
@@ -3253,18 +3305,22 @@ class QWERTYKeyboardView @JvmOverloads constructor(
             returnPreviewPopupToPool(popup)
         }
         deferredPopupDismissals.clear()
-        deferredOverlayDismissals.entries.toList().forEach { (overlay, callback) ->
+        val overlayCallbacks = ArrayList<Pair<ActiveOverlayPreview, Runnable>>(deferredOverlayDismissals.size)
+        deferredOverlayDismissals.forEach { (overlay, callback) ->
+            overlayCallbacks.add(overlay to callback)
+        }
+        deferredOverlayDismissals.clear()
+        overlayCallbacks.forEach { (overlay, callback) ->
             removeCallbacks(callback)
             overlay.host.overlay.remove(overlay.view)
             returnPreviewHolderToPool(overlay.holder)
         }
-        deferredOverlayDismissals.clear()
     }
 
     private fun dismissOverlayPreview(overlay: ActiveOverlayPreview?, defer: Boolean) {
         if (overlay == null) return
         deferredOverlayDismissals.remove(overlay)?.let(::removeCallbacks)
-        val hold = if (defer) KeyboardSkinRegistry.find(keyboardSkinId)?.popupReleaseDelayMillis ?: 0L else 0L
+        val hold = if (defer) KeyboardSkinRegistry.find(keyboardSkinId.popupSkinId)?.popupReleaseDelayMillis ?: 0L else 0L
         if (hold == 0L || !isAttachedToWindow) {
             overlay.host.overlay.remove(overlay.view)
             returnPreviewHolderToPool(overlay.holder)
@@ -3282,7 +3338,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
     private fun dismissPopup(popup: PopupWindow?, defer: Boolean) {
         if (popup == null) return
         deferredPopupDismissals.remove(popup)?.let(::removeCallbacks)
-        val hold = if (defer) KeyboardSkinRegistry.find(keyboardSkinId)?.popupReleaseDelayMillis ?: 0L else 0L
+        val hold = if (defer) KeyboardSkinRegistry.find(keyboardSkinId.popupSkinId)?.popupReleaseDelayMillis ?: 0L else 0L
         if (hold == 0L || !isAttachedToWindow) {
             popup.dismiss()
             returnPreviewPopupToPool(popup)
@@ -3611,7 +3667,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
     private fun showVariationPopup(anchorView: View, variations: List<Char>) {
         dismissVariationPopup()
         val context = this.context
-        val skin = KeyboardSkinRegistry.find(keyboardSkinId)
+        val skin = KeyboardSkinRegistry.find(keyboardSkinId.popupSkinId)
         variationPopupView = VariationsPopupView(context).apply {
             applyPopupViewStyle(if (skin != null) variationPopupStyle.copy(skinId = keyboardSkinId) else variationPopupStyle)
             setChars(variations)
@@ -3639,6 +3695,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         val popupHeight = ((150 * rows) * scale).toInt().coerceAtLeast(1)
         val popup = PopupWindow(variationPopupView, popupWidth, popupHeight, false).apply {
             isTouchable = false
+            disableAnimations()
         }
         val xOffset = if (cols == 1) {
             (-(popupWidth / 2) + (anchorView.width / 2))
@@ -3664,21 +3721,9 @@ class QWERTYKeyboardView @JvmOverloads constructor(
     }
 
     fun applyPopupViewStyleSet(styleSet: QwertyPopupViewStyleSet) {
-        keyPreviewPopupStyle = PopupViewStyle(
-            sizeScalePercent = styleSet.keyPreview.sizeScalePercent.coerceIn(50, 200),
-            textSizeSp = styleSet.keyPreview.textSizeSp.coerceIn(8f, 48f),
-            backgroundColor = styleSet.keyPreview.backgroundColor,
-            textColor = styleSet.keyPreview.textColor,
-            skinId = styleSet.keyPreview.skinId
-        )
+        keyPreviewPopupStyle = styleSet.keyPreview.clamped()
         invalidateKeyPreviewPool()
-        variationPopupStyle = PopupViewStyle(
-            sizeScalePercent = styleSet.variation.sizeScalePercent.coerceIn(50, 200),
-            textSizeSp = styleSet.variation.textSizeSp.coerceIn(8f, 48f),
-            backgroundColor = styleSet.variation.backgroundColor,
-            textColor = styleSet.variation.textColor,
-            skinId = styleSet.variation.skinId
-        )
+        variationPopupStyle = styleSet.variation.clamped()
         variationPopupView?.applyPopupViewStyle(variationPopupStyle)
     }
 

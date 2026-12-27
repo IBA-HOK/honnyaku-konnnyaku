@@ -5,6 +5,7 @@
 /.idea/libraries
 /.idea/modules.xml
 /.idea/workspace.xml
+/.kotlin/
 /.idea/navEditor.xml
 /.idea/assetWizardSettings.xml
 /.idea/deploymentTargetDropDown.xml
@@ -29,3 +30,8 @@ app/liteStandard
 .cache/classified-distribution/
 
 tools/classified-dictionaries/__pycache__/
+
+# Local translation model and conversion inputs (not bundled in the APK).
+*.p3q
+/plamo3_ref/
+/microPLaMo/

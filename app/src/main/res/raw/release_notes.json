@@ -1,64 +1,88 @@
 [
   {
-    "versionName": "1.7.188",
-    "versionCode": 957,
+    "versionName": "1.7.202",
+    "versionCode": 999,
     "date": "2026-12",
-    "headline": "What's new in v1.7.188",
-    "summary": "This update adds a dedicated voice keyboard and more QWERTY display options.",
+    "headline": "What's new in v1.7.202",
+    "summary": "Try out your keyboard as you customize it.",
     "items": [
       {
         "type": "feature",
-        "text": "The new five-column voice keyboard includes cursor controls. You can flick the delete key left, up or down. Action keys now use the same icons as other keyboards."
+        "text": "Choose your layout, input method and conversion settings together during setup or from Settings, then try typing."
       },
       {
         "type": "feature",
-        "text": "Voice input can recognize speech in segments and suggest conversions based on estimated Japanese readings. A volume meter shows your input level."
+        "text": "A new option keeps the original reading in the text field until you confirm a conversion candidate."
       },
       {
         "type": "fix",
-        "text": "Fixed overlapping candidate tabs after voice input. Shortcuts are now hidden while the voice input bar is active."
-      },
-      {
-        "type": "feature",
-        "text": "You can now display Japanese key labels on the English QWERTY keyboard."
-      },
-      {
-        "type": "feature",
-        "text": "Custom themes now let you set a separate text color for QWERTY symbol and number flick guides."
+        "text": "Fixed candidate bar flicker when switching to katakana and prevented outdated suggestions from being committed in split mode."
       }
     ]
   },
   {
-    "versionName": "1.7.186",
-    "versionCode": 951,
+    "versionName": "1.7.201",
+    "versionCode": 996,
     "date": "2026-12",
-    "headline": "What's new in v1.7.186",
-    "summary": "Improved live conversion with segmented text and reduced memory use.",
+    "headline": "What's new in v1.7.201",
+    "summary": "Improved live conversion and suggestions during rapid typing and updated the Japanese dictionary.",
     "items": [
       {
-        "type": "fix",
-        "text": "Fixed an issue in the Full edition that could cancel live conversion when splitting text into segments."
+        "type": "feature",
+        "text": "The candidate bar shows shortcuts while you wait for suggestions. Long candidates shrink to fit."
       },
       {
-        "type": "performance",
-        "text": "Fixed memory leaks in the keyboard and clipboard."
+        "type": "feature",
+        "text": "Next-word suggestions now take word meanings and Japanese particles into account."
+      },
+      {
+        "type": "feature",
+        "text": "Japanese dictionary v1.7.296 adds personal names, facility names and terms from manga and anime."
+      },
+      {
+        "type": "fix",
+        "text": "Fixed stalls during rapid flick input in long sentences and reduced flicker in the candidate bar."
+      },
+      {
+        "type": "fix",
+        "text": "Hiragana now takes priority in expressions such as “しろ！” and “しろ？”."
+      },
+      {
+        "type": "fix",
+        "text": "Key popup sizes now stay the same when you switch themes."
       }
     ]
   },
   {
-    "versionName": "1.7.185",
-    "versionCode": 948,
+    "versionName": "1.7.200",
+    "versionCode": 993,
     "date": "2026-12",
-    "headline": "What's new in v1.7.185",
-    "summary": "Improved candidate display and memory management during Japanese conversion.",
+    "headline": "What's new in v1.7.200",
+    "summary": "Improved next-word suggestions and the candidate bar. You can now choose a romaji map for each custom layout.",
     "items": [
       {
-        "type": "fix",
-        "text": "Fixed an issue where candidates could disappear when splitting text into segments for conversion."
+        "type": "feature",
+        "text": "Choose a separate romaji map for each custom keyboard layout."
       },
       {
-        "type": "performance",
-        "text": "Fixed a problem that could cause memory use to keep growing during conversion."
+        "type": "feature",
+        "text": "Next-word predictions now use more context from committed text. You can adjust prediction options in Settings."
+      },
+      {
+        "type": "feature",
+        "text": "Landscape settings now make better use of wide screens."
+      },
+      {
+        "type": "feature",
+        "text": "Updated dictionary lookup and typo correction during conversion."
+      },
+      {
+        "type": "fix",
+        "text": "Fixed clipping that prevented selecting the first candidate. Improved updates in split mode and on the shortcut bar."
+      },
+      {
+        "type": "fix",
+        "text": "Made key vibration more consistent across screens."
       }
     ]
   }

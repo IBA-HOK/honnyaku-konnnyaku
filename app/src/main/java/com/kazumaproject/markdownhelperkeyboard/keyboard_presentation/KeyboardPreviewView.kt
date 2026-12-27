@@ -67,6 +67,13 @@ internal class KeyboardPreviewView(
     var geometryOverride: KeyboardGeometryPreference? = null
     var customOverride: KeyboardLayout? = null
     var includeCandidates = true
+    var qwertyNumberRowOverride: Boolean? = null
+    var sumireInputMethodOverride: String? = null
+    var sumireKeyboardStyleOverride: String? = null
+    var shortcutsOverride: List<ShortcutType>? = null
+    var shortcutPrefix: List<ShortcutType> = emptyList()
+    var shortcutToolbarVisibleOverride: Boolean? = null
+    var shortcutToolbarIntegratedOverride: Boolean? = null
     var respectOrientationOverride = true
     var respectSavedInputMode = true
     var visualType: KeyboardType = target.type; private set
@@ -158,10 +165,11 @@ internal class KeyboardPreviewView(
                     val custom = customRow?.let {
                         dependencies.keyboards().convertLayout(dependencies.keyboards().getFullLayout(it.layoutId).first())
                     }
+                    val shortcuts = shortcutsOverride ?: dependencies.shortcuts().getShortcutsForBackup()
                     PreviewData(layouts, customOverride ?: custom,
                         dependencies.sumire().observeAllActionOverrides().first(),
                         dependencies.sumire().observeAllPlacementOverrides().first(),
-                        dependencies.shortcuts().getShortcutsForBackup().filter { it != ShortcutType.GEMMA_HANDWRITING ||
+                        (shortcutPrefix + shortcuts).distinct().filter { it != ShortcutType.GEMMA_HANDWRITING ||
                             (com.kazumaproject.markdownhelperkeyboard.variant.AppVariantConfig.hasGemma &&
                                 dependencies.gemma().imageInputCapability() is com.kazumaproject.markdownhelperkeyboard.gemma.GemmaImageCapability.Available) }, displayTarget, incoming)
                 }
@@ -268,13 +276,22 @@ internal class KeyboardPreviewView(
         val actualBody: View = when (bodyType) {
             KeyboardType.TENKEY -> binding.inflateKeyboardView().apply {
                 style.apply(this); KeyboardKeyPresentation.tenkey(this)
+                setEnglishShiftState(
+                    if (AppPreference.tenkey_english_shift_mode_preference) {
+                        com.kazumaproject.tenkey.TenKeyEnglishShiftState.OFF
+                    } else {
+                        com.kazumaproject.tenkey.TenKeyEnglishShiftState.DISABLED
+                    }
+                )
                 setCurrentMode(inputMode)
                 setKeyboardGeometry(geometry.geometry, height, onGeometryHeight)
                 setSideKeyEnterDrawable(ContextCompat.getDrawable(ctx, com.kazumaproject.core.R.drawable.baseline_keyboard_return_24))
             }
             KeyboardType.GOJUON -> binding.inflateGojuonView().apply { style.apply(this); ModeKeySizing.applyGojuon(this); currentInputMode.set(inputMode); resetLayout() }
             KeyboardType.QWERTY, KeyboardType.ROMAJI -> binding.inflateQwertyView().apply {
-                style.apply(this); KeyboardKeyPresentation.qwerty(this)
+                style.apply(this)
+                KeyboardKeyPresentation.qwerty(this)
+                qwertyNumberRowOverride?.let(::updateNumberKeyState)
                 val japanese = bodyType == KeyboardType.ROMAJI && previewInputMode != InputMode.ModeEnglish
                 val useJapaneseLabels = japanese || AppPreference.qwerty_english_japanese_key_labels_preference
                 if (japanese) setRomajiKeyboard(EditorEnterPolicy.label(EditorEnterAction.Enter, true))
@@ -293,12 +310,19 @@ internal class KeyboardPreviewView(
                 KeyboardKeyPresentation.flick(this, sumire, flickMode)
                 val layout = if (sumire) SumireLayoutPresentation.create(ctx, flickMode,
                     mapOf("enter_key" to EditorEnterPolicy.keyStateIndex(EditorEnterAction.Enter), "dakuten_toggle_key" to 0, "katakana_toggle_key" to 0, "space_convert_key" to 0),
-                    data.actions, data.placements) else KeyboardDefaultLayouts.applyDeleteKeyFlickSettings(
+                    data.actions, data.placements,
+                    layoutTypeOverride = sumireInputMethodOverride,
+                    styleOverride = sumireKeyboardStyleOverride,
+                ) else KeyboardDefaultLayouts.applyDeleteKeyFlickSettings(
                     requireNotNull(data.custom) { "Custom layout no longer exists" },
                     KeyboardDefaultLayouts.DeleteKeyFlickSettings(AppPreference.delete_key_left_flick_preference,
                         AppPreference.delete_key_up_flick_preference, true))
                 resolvedLayout = layout
-                setKeyCharacterCase(KeyCharacterCase.AS_DEFINED)
+                val sumireEnglishShiftPreview =
+                    sumire && flickMode == KeyboardInputMode.ENGLISH && AppPreference.sumire_english_shift_mode_preference
+                setKeyCharacterCase(
+                    if (sumireEnglishShiftPreview) KeyCharacterCase.LOWERCASE else KeyCharacterCase.AS_DEFINED
+                )
                 setKeyboard(layout, if (sumire) KeyHitTestMode.NEAREST_KEY else KeyHitTestMode.KEY_BOUNDS,
                     if (sumire) KeyboardLayoutOrigin.BUILT_IN else KeyboardLayoutOrigin.CUSTOM)
                 if (sumire) setSumireGeometry(geometry.geometry, height, onGeometryHeight)
@@ -308,6 +332,50 @@ internal class KeyboardPreviewView(
                         target.customDirectMode ?: row?.let { KeyboardRestartPresentation.customDirect(it.layoutId, it.stableId, layout.isDirectMode) } ?: layout.isDirectMode,
                         target.customRomajiMode ?: row?.let { KeyboardRestartPresentation.customRomaji(it.layoutId, it.stableId, layout.isRomaji) } ?: layout.isRomaji)
                 }
+            }
+            KeyboardType.ADAPTIVE_TENKEY -> binding.inflateAdaptiveTenKeyView().apply {
+                val adaptivePrefs = com.kazumaproject.markdownhelperkeyboard.adaptive.AdaptivePreferences(ctx)
+                val surface = if (landscape) com.kazumaproject.adaptive_keyboard.model.AdaptiveSurfaceKey.LANDSCAPE
+                else com.kazumaproject.adaptive_keyboard.model.AdaptiveSurfaceKey.PORTRAIT
+                val kind = com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind.TENKEY
+                applyState(
+                    activeProfile = adaptivePrefs.activeProfile(kind, surface),
+                    allProfiles = adaptivePrefs.allProfiles(kind),
+                    newSettings = adaptivePrefs.settings(kind),
+                )
+                val custom = style.mode == "custom"
+                applySkin(
+                    skinId = style.skin,
+                    customColorsEnabled = custom,
+                    backgroundColor = if (custom) style.background else null,
+                    keyColor = if (custom) style.key else null,
+                    specialKeyColor = if (custom) style.special else null,
+                    textColor = if (custom) style.text else null,
+                )
+                isEnabled = false
+            }
+            KeyboardType.ADAPTIVE_QWERTY -> binding.inflateAdaptiveQwertyView().apply {
+                val adaptivePrefs = com.kazumaproject.markdownhelperkeyboard.adaptive.AdaptivePreferences(ctx)
+                val surface = if (landscape) com.kazumaproject.adaptive_keyboard.model.AdaptiveSurfaceKey.LANDSCAPE
+                else com.kazumaproject.adaptive_keyboard.model.AdaptiveSurfaceKey.PORTRAIT
+                val kind = com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind.QWERTY
+                val adaptiveSettings = adaptivePrefs.settings(kind)
+                romajiMode = adaptiveSettings.qwertyDefaultRomaji
+                applyState(
+                    activeProfile = adaptivePrefs.activeProfile(kind, surface),
+                    allProfiles = adaptivePrefs.allProfiles(kind),
+                    newSettings = adaptiveSettings,
+                )
+                val custom = style.mode == "custom"
+                applySkin(
+                    skinId = style.skin,
+                    customColorsEnabled = custom,
+                    backgroundColor = if (custom) style.background else null,
+                    keyColor = if (custom) style.key else null,
+                    specialKeyColor = if (custom) style.special else null,
+                    textColor = if (custom) style.text else null,
+                )
+                isEnabled = false
             }
             KeyboardType.MORSE -> binding.inflateMorseView().apply {
                 val morse = MorsePreferences(ctx)
@@ -336,8 +404,10 @@ internal class KeyboardPreviewView(
         KeyboardContainerPresentation(ctx, style.skin).apply(binding)
         root.clipToOutline = style.skin != KeyboardSkinId.DEFAULT || AppPreference.keyboard_corner_round_preference
         root.outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
-        val integrated = AppPreference.shortcut_toolbar_integrated_in_suggestion_preference
-        val toolbarVisible = showCandidates && AppPreference.shortcut_toolbar_visibility_preference
+        val integrated = shortcutToolbarIntegratedOverride
+            ?: AppPreference.shortcut_toolbar_integrated_in_suggestion_preference
+        val toolbarVisible = showCandidates &&
+            (shortcutToolbarVisibleOverride ?: AppPreference.shortcut_toolbar_visibility_preference)
         val toolbarHeight = if (toolbarVisible && !integrated) dp(AppPreference.shortcut_toolbar_height_dp_preference) else 0
         val emptyHeight = if (showCandidates && sideWidth == 0) dp(if (landscape) AppPreference.candidate_view_empty_height_dp_landscape ?: 60
             else AppPreference.candidate_view_empty_height_dp ?: 60) else 0

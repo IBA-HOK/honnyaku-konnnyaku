@@ -82,6 +82,8 @@ class VoiceKeyboardView @JvmOverloads constructor(
         fun onSettingsClick()
         fun onUndoClick()
         fun onDeleteStep()
+        /** Return true to consume this hold without starting repeated deletion. */
+        fun onDeleteLongPress(): Boolean = false
         fun onDeleteLeftFlick() {}
         fun onDeleteUpFlick() {}
         fun onDeleteDownFlick() {}
@@ -96,6 +98,7 @@ class VoiceKeyboardView @JvmOverloads constructor(
         fun onRequestPermissionClick(openSettingsIfDenied: Boolean)
         fun onSwitchToSystemEngineClick()
         fun onSwitchToTextKeyboardClick()
+        fun onPerformHapticFeedback(feedbackConstant: Int): Boolean = false
     }
 
     var listener: Listener? = null
@@ -108,6 +111,7 @@ class VoiceKeyboardView @JvmOverloads constructor(
     private var deleteLeftFlickEnabled = true
     private var deleteUpFlickEnabled = true
     private var deleteDownFlickEnabled = true
+    private var keyVibrationEnabled = true
 
     private fun dp(value: Int): Int = (value * density).toInt()
     private fun dpF(value: Float): Float = value * density
@@ -116,6 +120,7 @@ class VoiceKeyboardView @JvmOverloads constructor(
     private var currentState: VoiceKeyboardRenderState = VoiceKeyboardRenderState()
     private var fontSnapshot: KeyboardFontSnapshot = KeyboardFontApplicator.processSnapshot
     private var compactWidth: Boolean = false
+    private var spaceConversionMode: Boolean = false
 
     // Active repeat runnable for Delete / Cursor Left / Cursor Right
     private var activeRepeatRunnable: Runnable? = null
@@ -710,6 +715,10 @@ class VoiceKeyboardView @JvmOverloads constructor(
         deleteLeftFlickEnabled = enabled
     }
 
+    fun setKeyVibrationEnabled(enabled: Boolean) {
+        keyVibrationEnabled = enabled
+    }
+
     fun setDeleteUpFlickEnabled(enabled: Boolean) {
         deleteUpFlickEnabled = enabled
     }
@@ -731,6 +740,37 @@ class VoiceKeyboardView @JvmOverloads constructor(
             enterIcon.setImageResource(CoreR.drawable.baseline_arrow_right_alt_24)
         }
         enterIcon.setColorFilter(currentPalette.primaryButtonText)
+    }
+
+    fun setSpaceConversionMode(enabled: Boolean) {
+        val changed = spaceConversionMode != enabled
+        spaceConversionMode = enabled
+        spaceBarIcon.setImageResource(
+            if (enabled) CoreR.drawable.henkan else CoreR.drawable.baseline_space_bar_24,
+        )
+        spaceBarIcon.setColorFilter(currentPalette.secondaryButtonIcon)
+        spaceSlideKey.contentDescription = context.getString(
+            if (enabled) R.string.voice_keyboard_convert_cd else R.string.voice_keyboard_space_slide_label,
+        )
+        if (changed) {
+            updateSpaceIconMetrics()
+        }
+    }
+
+    private fun updateSpaceIconMetrics() {
+        (spaceBarIcon.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+            if (spaceConversionMode) {
+                lp.width = if (compactWidth) dp(24) else dp(30)
+                lp.height = if (compactWidth) dp(17) else dp(20)
+            } else {
+                val iconSize = if (compactWidth) dp(20) else dp(24)
+                lp.width = iconSize
+                lp.height = iconSize
+            }
+            lp.marginStart = if (compactWidth) dp(2) else dp(6)
+            lp.marginEnd = if (compactWidth) dp(2) else dp(6)
+            spaceBarIcon.layoutParams = lp
+        }
     }
 
     fun applyPalette(palette: VoiceInputPalette) {
@@ -992,13 +1032,7 @@ class VoiceKeyboardView @JvmOverloads constructor(
                 icon.layoutParams = lp
             }
         }
-        (spaceBarIcon.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
-            lp.width = keyIconSize
-            lp.height = keyIconSize
-            lp.marginStart = if (compactWidth) dp(2) else dp(6)
-            lp.marginEnd = if (compactWidth) dp(2) else dp(6)
-            spaceBarIcon.layoutParams = lp
-        }
+        updateSpaceIconMetrics()
         val micSize = if (compactWidth) dp(42) else dp(56)
         val rippleSize = if (compactWidth) dp(48) else dp(64)
         val holderSize = if (compactWidth) dp(56) else dp(78)
@@ -1145,6 +1179,7 @@ class VoiceKeyboardView @JvmOverloads constructor(
                             if (!repeatStarted) {
                                 repeatStarted = true
                                 performKeyHaptic()
+                                if (listener?.onDeleteLongPress() == true) return
                             }
                             listener?.onDeleteStep()
                             mainHandler.postDelayed(this, REPEAT_INTERVAL_MS)
@@ -1301,11 +1336,17 @@ class VoiceKeyboardView @JvmOverloads constructor(
     }
 
     private fun performKeyHaptic() {
-        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        if (!keyVibrationEnabled) return
+        if (listener?.onPerformHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) != true) {
+            performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        }
     }
 
     private fun performLongPressHaptic() {
-        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        if (!keyVibrationEnabled) return
+        if (listener?.onPerformHapticFeedback(HapticFeedbackConstants.LONG_PRESS) != true) {
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        }
     }
 
     private fun roundedRect(color: Int, radiusPx: Float): GradientDrawable =

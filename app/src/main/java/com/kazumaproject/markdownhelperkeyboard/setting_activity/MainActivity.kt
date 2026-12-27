@@ -32,7 +32,7 @@ import androidx.navigation.fragment.NavHostFragment
 import androidx.navigation.ui.AppBarConfiguration
 import androidx.navigation.ui.NavigationUI
 import androidx.navigation.ui.setupActionBarWithNavController
-import com.google.android.material.bottomnavigation.BottomNavigationView
+import com.google.android.material.navigation.NavigationBarView
 import com.google.android.material.color.DynamicColors
 import com.google.android.material.color.DynamicColorsOptions
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -66,7 +66,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var appPreference: AppPreference
     private lateinit var binding: ActivityMainBinding
     private lateinit var mainNavController: NavController
-    private var bottomNavigationView: BottomNavigationView? = null
+    private var bottomNavigationView: NavigationBarView? = null
     private var keyboardEditorExitDialog: AlertDialog? = null
     private lateinit var navigationStore: SettingsNavigationStore
     private lateinit var navigationDrawer: SettingsNavigationDrawer
@@ -110,12 +110,14 @@ class MainActivity : AppCompatActivity() {
         R.id.candidateHeightLandscapeSettingFragment,
         R.id.candidateHeightDefaultsFragment,
         R.id.localFontSettingsFragment,
+        R.id.usabilityOnboardingFragment,
     )
     private val destinationsWithOwnToolbar = setOf(
         R.id.candidateViewHeightSettingFragment,
         R.id.candidateHeightLandscapeSettingFragment,
         R.id.candidateHeightDefaultsFragment,
         R.id.shortcutToolbarSizeSettingFragment,
+        R.id.usabilityOnboardingFragment,
     )
     private val destinationsWithoutSharedActionBar =
         destinationsWithOwnToolbar + R.id.enableKeyboardFragment
@@ -434,6 +436,14 @@ class MainActivity : AppCompatActivity() {
                 true
             }
 
+            "onboarding_fragment_request" -> {
+                val navController = currentNavController()
+                navigateAwayFromKeyboardEditor(navController) {
+                    navController.navigateSafely(R.id.usabilityOnboardingFragment)
+                }
+                true
+            }
+
             else -> false
         }
     }
@@ -484,14 +494,24 @@ class MainActivity : AppCompatActivity() {
             }
     }
 
-    private fun ensureBottomNavigation(navController: NavController): BottomNavigationView {
+    private fun shouldUseNavigationRail(): Boolean =
+        binding.navViewContainer.layoutParams?.height == 0
+
+    private fun ensureBottomNavigation(navController: NavController): NavigationBarView {
         bottomNavigationView?.let { return it }
-        val navView = layoutInflater.inflate(
-            R.layout.view_legacy_bottom_navigation,
+        val layoutRes = if (shouldUseNavigationRail()) {
+            R.layout.view_legacy_navigation_rail
+        } else {
+            R.layout.view_legacy_bottom_navigation
+        }
+        val inflated = layoutInflater.inflate(
+            layoutRes,
             binding.navViewContainer,
             false,
-        ) as BottomNavigationView
-        binding.navViewContainer.addView(navView)
+        )
+        val navView = (inflated as? NavigationBarView)
+            ?: inflated.findViewById(R.id.nav_view)
+        binding.navViewContainer.addView(inflated)
         setupBottomNavigation(navView, navController)
         bottomNavigationView = navView
         bottomDrag = SettingsBottomDrag(navView, navigationStore, ::renderBottomNavigation)
@@ -500,7 +520,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupBottomNavigation(
-        navView: BottomNavigationView,
+        navView: NavigationBarView,
         navController: NavController,
     ) {
         fun selectDestination(item: MenuItem): Boolean {
@@ -607,6 +627,9 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         keyboardEditorExitDialog?.dismiss()
+        bottomDrag?.release()
+        bottomDrag = null
+        bottomNavigationView = null
         if (::navigationStore.isInitialized) androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)
             .unregisterOnSharedPreferenceChangeListener(navigationPreferencesListener)
         super.onDestroy()

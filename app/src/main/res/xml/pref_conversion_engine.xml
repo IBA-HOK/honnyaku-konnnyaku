@@ -37,6 +37,14 @@
 
         <SwitchPreferenceCompat
             android:defaultValue="false"
+            android:key="conversion_keep_composing_text_preference"
+            android:summaryOff="@string/conversion_keep_composing_text_summary_off"
+            android:summaryOn="@string/conversion_keep_composing_text_summary_on"
+            android:title="@string/conversion_keep_composing_text_title"
+            app:iconSpaceReserved="false" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="false"
             android:key="reconversion_preference"
             android:title="@string/reconversion_preference_title"
             app:summary="@string/reconversion_preference_summary" />
@@ -58,14 +66,14 @@
         android:summary="@string/settings_engine_live_summary">
 
         <SwitchPreferenceCompat
-            android:defaultValue="false"
+            android:defaultValue="true"
             android:key="live_conversion_preference"
             android:summaryOff="@string/live_conversion_summary_off"
             android:summaryOn="@string/live_conversion_summary_on"
             android:title="@string/live_conversion_title" />
 
         <SeekBarPreference
-            android:defaultValue="1"
+            android:defaultValue="2"
             android:dependency="live_conversion_preference"
             android:key="live_conversion_start_length_preference"
             android:max="10"
@@ -157,6 +165,15 @@
             android:summaryOff="@string/zero_query_toggle_visibility_summary_off"
             android:summaryOn="@string/zero_query_toggle_visibility_summary_on"
             android:title="@string/zero_query_toggle_visibility_title"
+            app:iconSpaceReserved="false" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:dependency="zero_query_suggestion_preference"
+            android:key="zero_query_include_particles_and_punctuation_preference"
+            android:summaryOff="@string/zero_query_include_particles_and_punctuation_summary_off"
+            android:summaryOn="@string/zero_query_include_particles_and_punctuation_summary_on"
+            android:title="@string/zero_query_include_particles_and_punctuation_title"
             app:iconSpaceReserved="false" />
 
     </com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.CollapsiblePreferenceCategory>
@@ -340,7 +357,7 @@
             app:useSimpleSummaryProvider="true" />
 
         <ListPreference
-            android:defaultValue="5"
+            android:defaultValue="16"
             android:dependency="enable_joint_ime_reranker_preference"
             android:dialogTitle="@string/joint_ime_reranker_max_candidates_preference_title"
             android:entries="@array/joint_ime_reranker_max_candidates_entries"

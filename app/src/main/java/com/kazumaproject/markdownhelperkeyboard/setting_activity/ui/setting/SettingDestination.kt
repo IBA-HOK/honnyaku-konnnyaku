@@ -560,9 +560,11 @@ object SettingDestinations {
         "zero_query_suggestion_preference",
         "zero_query_display_as_normal_candidate_preference",
         "zero_query_toggle_visibility_preference",
+        "zero_query_include_particles_and_punctuation_preference",
         "enable_typo_correction_japanese_flick_keyboard_preference",
         "enable_typo_correction_qwerty_english_keyboard_preference",
         "omission_search_preference",
+        "conversion_keep_composing_text_preference",
         "reconversion_preference",
         "keyboard_selection_preference",
         "setting_route_sumire_preferences",
@@ -635,6 +637,24 @@ object SettingDestinations {
     )
 
     fun categories(context: Context): List<SettingDestination> = listOfNotNull(
+        destination(
+            key = "setting_route_fit_tenkey",
+            title = context.getString(R.string.fit_tenkey_title),
+            summary = context.getString(R.string.fit_tenkey_summary),
+            category = SettingCategory.INPUT_METHOD,
+            keywords = listOf("fit", "フィット", "12キー", "フリック", "位置合わせ", "ボロノイ", "指の癖"),
+            destinationId = R.id.fitTenkeyPreferenceFragment,
+            iconRes = CoreR.drawable.keyboard_24px,
+        ),
+        destination(
+            key = "setting_route_fit_qwerty",
+            title = context.getString(R.string.fit_qwerty_title),
+            summary = context.getString(R.string.fit_qwerty_summary),
+            category = SettingCategory.INPUT_METHOD,
+            keywords = listOf("fit", "フィット", "qwerty", "ローマ字", "位置合わせ", "ボロノイ", "指の癖"),
+            destinationId = R.id.fitQwertyPreferenceFragment,
+            iconRes = CoreR.drawable.keyboard_24px,
+        ),
         destination(
             key = "setting_route_morse",
             title = context.getString(R.string.morse_title),
@@ -771,6 +791,29 @@ object SettingDestinations {
             iconRes = CoreR.drawable.question_mark_24dp,
         ),
         destination(
+            key = "setting_route_usability_onboarding",
+            title = context.getString(R.string.usability_onboarding_title),
+            summary = context.getString(R.string.usability_onboarding_summary),
+            category = SettingCategory.FREQUENT,
+            keywords = listOf(
+                "onboarding",
+                "setup",
+                "wizard",
+                "preset",
+                "quick",
+                "オンボーディング",
+                "初期設定",
+                "かんたん設定",
+                "使用感",
+                "プリセット",
+                "トグル",
+                "フリック",
+                "ライブ変換",
+            ),
+            destinationId = R.id.usabilityOnboardingFragment,
+            iconRes = CoreR.drawable.lightbulb_24dp,
+        ),
+        destination(
             key = "setting_route_advanced",
             title = context.getString(R.string.setting_category_advanced_title),
             summary = context.getString(R.string.setting_category_advanced_summary),
@@ -799,6 +842,16 @@ object SettingDestinations {
             iconRes = icon,
         )
         return buildList {
+            add(
+                route(
+                    key = "setting_route_usability_onboarding",
+                    title = R.string.usability_onboarding_title,
+                    summary = R.string.usability_onboarding_summary,
+                    id = R.id.usabilityOnboardingFragment,
+                    icon = CoreR.drawable.lightbulb_24dp,
+                    category = SettingCategory.FREQUENT,
+                )
+            )
             add(
                 route(
                     key = "settings_home_keyboard_list",
@@ -1050,6 +1103,7 @@ object SettingDestinations {
             "setting_route_operation_feedback" -> R.id.operationFeedbackPreferenceFragment
             "setting_route_general_info" -> R.id.generalInfoPreferenceFragment
             "setting_route_release_notes" -> R.id.releaseNotesFragment
+            "setting_route_usability_onboarding" -> R.id.usabilityOnboardingFragment
             "setting_route_backup" -> R.id.generalInfoPreferenceFragment
             "setting_route_app_info" -> R.id.generalInfoPreferenceFragment
             "setting_route_advanced" -> R.id.advancedPreferenceFragment

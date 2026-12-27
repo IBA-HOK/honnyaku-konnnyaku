@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="translation_model_import_title">翻訳モデル</string>
+    <string name="translation_model_import_intro">オフライン翻訳用の公式モデルをダウンロードするか、microPLaMo の .p3q ファイルを読み込みます。</string>
+    <string name="translation_model_import_instructions_title">セットアップ手順</string>
+    <string name="translation_model_import_instructions">1. 下の「公式モデルをダウンロード」をタップします。公式 Hugging Face リポジトリから PLaMo 3 Translate 0.8B（約 1.7 GB）を取得し、この端末内でオフラインモデルに変換します。Wi-Fi 接続を推奨します。処理が終わるまでこの画面を開いたままにしてください。\n\n2. または、パソコンで microPLaMo の .p3q ファイルを作成して端末にコピーし、「モデルファイルを選択」から読み込むこともできます。\n\nモデルは検証されたあと、キーボード専用の内部ストレージにインストールされます。翻訳はオフラインで動作し、ネットワーク接続はダウンロード時のみ使用します。</string>
+    <string name="translation_model_import_note">公式ダウンロードは PLaMo 3 Translate 0.8B の特定のリリースに固定し、SHA-256 チェックサムで検証します。対応しているのは PLaMo 3 Translate 0.8B 用の microPLaMo .p3q ファイルのみです。不完全なファイルや破損したファイルは拒否され、以前に読み込んだモデルは変更されません。使用前にモデルのライセンスをご確認ください。</string>
+    <string name="translation_model_import_current_model">現在のモデル: %1$s</string>
+    <string name="translation_model_import_no_model">翻訳モデルはまだ読み込まれていません。</string>
+    <string name="translation_model_import_choose">モデルファイルを選択</string>
+    <string name="translation_model_import_close">閉じる</string>
+    <string name="translation_model_import_checking">選択したファイルを確認しています…</string>
+    <string name="translation_model_import_copying">モデルをコピーしています… %1$s</string>
+    <string name="translation_model_import_success">モデルを読み込みました。この画面を閉じてキーボードに戻れます。</string>
+    <string name="translation_model_import_cancelled">ファイルが選択されませんでした。</string>
+    <string name="translation_model_import_error_read">選択したファイルを読み込めませんでした。</string>
+    <string name="translation_model_import_error_not_p3q">このファイルは microPLaMo モデル（.p3q）ではありません。</string>
+    <string name="translation_model_import_error_version">このモデルファイルは対応していない形式バージョンです。</string>
+    <string name="translation_model_import_error_size">このモデルファイルは対応していないサイズです。</string>
+    <string name="translation_model_import_error_unsupported_model">このモデルファイルは対応している PLaMo 3 Translate 0.8B 用の microPLaMo モデルではありません。</string>
+    <string name="translation_model_import_error_invalid">このモデルファイルは不完全か、ヘッダーまたはトークナイザーが無効です。</string>
+    <string name="translation_model_import_error_space">このモデルを読み込むための空きストレージが不足しています。</string>
+    <string name="translation_model_import_error_copy">モデルを保存できませんでした。空きストレージを確認して再度お試しください。</string>
+    <string name="translation_model_import_picker_unavailable">この端末では利用できるファイル選択画面がありません。</string>
+    <string name="translation_model_download">公式モデルをダウンロード</string>
+    <string name="translation_model_download_preparing">公式モデルのダウンロードを準備中…</string>
+    <string name="translation_model_download_progress">公式モデルをダウンロード中… %1$d%%（%2$s / %3$s）</string>
+    <string name="translation_model_converting_progress">端末内で変換中… %1$d%%</string>
+    <string name="translation_model_verifying">ダウンロードしたモデルを確認中…</string>
+    <string name="translation_model_download_success">公式モデルをインストールしました。キーボードに戻れます。</string>
+    <string name="translation_model_download_unsupported">この端末では公式モデルの変換に対応していません（arm64-v8a または x86_64 が必要です）。</string>
+    <string name="translation_model_download_error">公式モデルを取得できませんでした。ネットワーク接続を確認して再度お試しください。</string>
+    <string name="translation_model_download_error_space">空き容量が不足しています。約 2.3 GB 以上の空き容量が必要です。</string>
+    <string name="translation_model_download_error_checksum">ダウンロードしたファイルの検証に失敗しました。再度お試しください。</string>
+    <string name="translation_model_download_error_convert">端末内でのモデル変換に失敗しました。空き容量と端末の対応状況を確認してください。</string>
+    <string name="translation_model_download_error_invalid">変換したモデルを検証できませんでした。再度お試しください。</string>
+</resources>

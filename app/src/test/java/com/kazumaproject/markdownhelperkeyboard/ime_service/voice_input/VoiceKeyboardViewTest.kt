@@ -27,11 +27,13 @@ class VoiceKeyboardViewTest {
 
     private class RecordingListener : VoiceKeyboardView.Listener {
         val events = mutableListOf<String>()
+        var consumeDeleteHold = false
         override fun onMicToggleClick() { events += "mic" }
         override fun onLanguageToggleClick() { events += "lang" }
         override fun onEngineToggleClick() { events += "engine" }
         override fun onSettingsClick() { events += "settings" }
         override fun onUndoClick() { events += "undo" }
+        override fun onDeleteLongPress(): Boolean = consumeDeleteHold
         override fun onDeleteStep() { events += "delete" }
         override fun onDeleteLeftFlick() { events += "delete_left" }
         override fun onDeleteUpFlick() { events += "delete_up" }
@@ -49,6 +51,12 @@ class VoiceKeyboardViewTest {
         }
         override fun onSwitchToSystemEngineClick() { events += "switch_system" }
         override fun onSwitchToTextKeyboardClick() { events += "fallback_text" }
+        val hapticConstants = mutableListOf<Int>()
+        var consumeHaptics = false
+        override fun onPerformHapticFeedback(feedbackConstant: Int): Boolean {
+            hapticConstants += feedbackConstant
+            return consumeHaptics
+        }
     }
 
     @Test
@@ -251,6 +259,35 @@ class VoiceKeyboardViewTest {
     }
 
     @Test
+    fun heldDeleteStopsRepeatingOnceConversionIsCancelled() {
+        val view = VoiceKeyboardView(context)
+        val listener = RecordingListener()
+        view.listener = listener
+        view.render(VoiceKeyboardRenderState(readiness = VoiceKeyboardReadiness.Ready))
+
+        fun holdDelete() {
+            val down = SystemClock.uptimeMillis()
+            fun dispatch(action: Int) {
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, 10f, 10f, 0)
+                view.deleteKey.dispatchTouchEvent(event)
+                event.recycle()
+            }
+            dispatch(MotionEvent.ACTION_DOWN)
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+                .idleFor(700, java.util.concurrent.TimeUnit.MILLISECONDS)
+            dispatch(MotionEvent.ACTION_UP)
+        }
+
+        listener.consumeDeleteHold = true
+        holdDelete()
+        assertTrue(listener.events.isEmpty())
+        listener.consumeDeleteHold = false
+        holdDelete()
+        assertTrue(listener.events.size > 1)
+        assertTrue(listener.events.all { it == "delete" })
+    }
+
+    @Test
     fun deleteKey_leftUpDownFlicksRespectPreferencesAndDoNotEmitSingleDelete() {
         val view = VoiceKeyboardView(context)
         val listener = RecordingListener()
@@ -403,6 +440,59 @@ class VoiceKeyboardViewTest {
         assertEquals(
             com.kazumaproject.core.R.drawable.baseline_search_24,
             org.robolectric.Shadows.shadowOf(enterIcon.drawable).createdFromResId,
+        )
+
+        view.setSpaceConversionMode(true)
+        assertEquals(
+            com.kazumaproject.core.R.drawable.henkan,
+            org.robolectric.Shadows.shadowOf(spaceCenterIcon.drawable).createdFromResId,
+        )
+        assertEquals(
+            context.getString(R.string.voice_keyboard_convert_cd),
+            view.spaceSlideKey.contentDescription.toString(),
+        )
+
+        view.setSpaceConversionMode(false)
+        assertEquals(
+            com.kazumaproject.core.R.drawable.baseline_space_bar_24,
+            org.robolectric.Shadows.shadowOf(spaceCenterIcon.drawable).createdFromResId,
+        )
+        assertEquals(
+            context.getString(R.string.voice_keyboard_space_slide_label),
+            view.spaceSlideKey.contentDescription.toString(),
+        )
+    }
+
+    @Test
+    fun setKeyVibrationEnabled_gatesTapAndLongPressHapticsAndDelegatesToListener() {
+        val view = VoiceKeyboardView(context)
+        val listener = RecordingListener().apply { consumeHaptics = true }
+        view.listener = listener
+        view.render(
+            VoiceKeyboardRenderState(
+                readiness = VoiceKeyboardReadiness.Ready,
+                recognitionLanguage = "ja-JP",
+                engine = "system",
+            ),
+        )
+
+        view.setKeyVibrationEnabled(false)
+        view.micButton.performClick()
+        view.commaKey.performLongClick()
+        assertTrue(
+            "No haptic callback should fire when keyVibrationEnabled is false",
+            listener.hapticConstants.isEmpty(),
+        )
+
+        view.setKeyVibrationEnabled(true)
+        view.micButton.performClick()
+        view.commaKey.performLongClick()
+        assertEquals(
+            listOf(
+                android.view.HapticFeedbackConstants.KEYBOARD_TAP,
+                android.view.HapticFeedbackConstants.LONG_PRESS,
+            ),
+            listener.hapticConstants,
         )
     }
 }

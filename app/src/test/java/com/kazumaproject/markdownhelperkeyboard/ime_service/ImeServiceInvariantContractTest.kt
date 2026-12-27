@@ -311,4 +311,105 @@ class ImeServiceInvariantContractTest {
             setSuggestionComposingBody.contains("finishInputEnterKey("),
         )
     }
+
+    @Test
+    fun fullscreenCandidateExpansionNeverHidesTopSuggestionRecyclerView() {
+        val source = resolveFile(
+            "app/src/main/java/com/kazumaproject/markdownhelperkeyboard/ime_service/IMEService.kt",
+        ).readText()
+
+        val syncVoiceBarBody = extractFunctionBody(source, "private fun syncVoiceBarSuggestionVisibility()")
+        assertTrue(
+            "syncVoiceBarSuggestionVisibility must delegate strip visibility to shouldShowSuggestionRecyclerView",
+            syncVoiceBarBody.contains("shouldShowSuggestionRecyclerView(") &&
+                syncVoiceBarBody.contains("shouldHideCandidateStripForVoiceBar("),
+        )
+        assertFalse(
+            "syncVoiceBarSuggestionVisibility must never read suggestionViewStatus.value to gate suggestionRecyclerView visibility (false means fullscreen expanded)",
+            Regex("""(?<!_)suggestionViewStatus\.value""").containsMatchIn(syncVoiceBarBody),
+        )
+        assertFalse(
+            "IMEService must never directly bind suggestionRecyclerView.isVisible to suggestionViewStatus.value",
+            source.contains("suggestionRecyclerView.isVisible = suggestionViewStatus.value"),
+        )
+    }
+
+    @Test
+    fun keyVibrationNeverCallsUnattributedVibratorManagerAndClearsFeedbackCallbacksOnTeardown() {
+        val imeSource = resolveFile(
+            "app/src/main/java/com/kazumaproject/markdownhelperkeyboard/ime_service/IMEService.kt",
+        ).readText()
+        val controllerSource = resolveFile(
+            "app/src/main/java/com/kazumaproject/markdownhelperkeyboard/ime_service/feedback/KeyVibrationFeedbackController.kt",
+        ).readText()
+        val feverSource = resolveFile(
+            "app/src/main/java/com/kazumaproject/markdownhelperkeyboard/ime_service/fever/FeverFeedback.kt",
+        ).readText()
+
+        val unattributedCallRegex = Regex("""\.vibrate\(\s*[A-Za-z0-9_]+\s*\)""")
+        assertFalse(
+            "IMEService.kt must not call 1-arg unattributed VibratorManager/Vibrator.vibrate(effect)",
+            unattributedCallRegex.containsMatchIn(imeSource),
+        )
+        assertFalse(
+            "KeyVibrationFeedbackController.kt must always pass explicit VibrationAttributes/AudioAttributes",
+            unattributedCallRegex.containsMatchIn(controllerSource),
+        )
+        assertFalse(
+            "FeverFeedback.kt must always pass explicit VibrationAttributes/AudioAttributes",
+            unattributedCallRegex.containsMatchIn(feverSource),
+        )
+        assertTrue(
+            "KeyVibrationFeedbackController must specify VibrationAttributes.USAGE_TOUCH across API 31+ (Build.VERSION_CODES.S)",
+            controllerSource.contains("VibrationAttributes.USAGE_TOUCH") &&
+                controllerSource.contains("Build.VERSION_CODES.S"),
+        )
+
+        val teardownBody = extractFunctionBody(imeSource, "private fun teardownKeyboardViews(")
+        assertTrue(
+            "teardownKeyboardViews must clear voiceView listeners and morseView callbacks to prevent IMEService/View leaks",
+            teardownBody.contains("voiceViewOrNull?.listener = null") &&
+                teardownBody.contains("voiceViewFloating.listener = null") &&
+                teardownBody.contains("morseViewOrNull?.clearCallbacks()") &&
+                teardownBody.contains("morseViewFloating.clearCallbacks()"),
+        )
+
+        val onWindowShownBody = extractFunctionBody(imeSource, "override fun onWindowShown()")
+        assertTrue(
+            "onWindowShown must invalidate keyVibrationFeedbackController snapshot cache for Quick Settings changes",
+            onWindowShownBody.contains("keyVibrationFeedbackController.invalidateSnapshotCache()"),
+        )
+
+        val stopSplitBody = extractFunctionBody(imeSource, "private fun stopSplitKeyboard(")
+        assertTrue(
+            "stopSplitKeyboard must clear split voiceView listeners and morseView callbacks",
+            stopSplitBody.contains("it.binding.voiceViewFloating.listener = null") &&
+                stopSplitBody.contains("it.binding.morseViewFloating.clearCallbacks()"),
+        )
+    }
+
+    @Test
+    fun cursorLongPressFlagsAreAlwaysSetBeforeLaunchingRepeatLoops() {
+        val lines = resolveFile(
+            "app/src/main/java/com/kazumaproject/markdownhelperkeyboard/ime_service/IMEService.kt",
+        ).readLines()
+        val violations = mutableListOf<String>()
+
+        for (i in 0 until lines.lastIndex) {
+            val current = lines[i].trim()
+            val next = lines[i + 1].trim()
+            if (current == "handleLeftLongPress()" && next == "leftCursorKeyLongKeyPressed.set(true)") {
+                violations.add("Line ${i + 1}: handleLeftLongPress() called before leftCursorKeyLongKeyPressed.set(true)")
+            }
+            if (current == "handleRightLongPress()" && next == "rightCursorKeyLongKeyPressed.set(true)") {
+                violations.add("Line ${i + 1}: handleRightLongPress() called before rightCursorKeyLongKeyPressed.set(true)")
+            }
+        }
+
+        assertTrue(
+            "Found cursor long-press handlers launching async loop before arming press flag:\n" +
+                violations.joinToString("\n"),
+            violations.isEmpty(),
+        )
+    }
 }

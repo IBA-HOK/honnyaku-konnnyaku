@@ -93,6 +93,7 @@ data class ImePreferencesSnapshot(
     val zeroQuerySuggestionPreference: Boolean,
     val zeroQueryDisplayAsNormalCandidate: Boolean = true,
     val zeroQueryToggleEnabled: Boolean = true,
+    val zeroQueryIncludeParticlesAndPunctuation: Boolean = true,
     val hankakuPreference: Boolean,
     val customDirectModeSpaceHankakuPreference: Boolean,
     val isLiveConversionEnable: Boolean,
@@ -186,6 +187,8 @@ data class ImePreferencesSnapshot(
     val sumireJapaneseKeymapGuide: Boolean,
     val sumireEnglishKeymapGuide: Boolean,
     val sumireNumberKeymapGuide: Boolean,
+    val tenkeyEnglishShiftModePreference: Boolean,
+    val sumireEnglishShiftModePreference: Boolean,
     val customKeymapGuide: Boolean,
     val flickGuideTextSizeSp: Int,
     val flickGuideMaxCharacters: Int,
@@ -198,6 +201,7 @@ data class ImePreferencesSnapshot(
     val keyboardCornerBottomRight: Boolean,
     val bunsetsuSeparation: Boolean,
     val bunsetsuCursorMove: Boolean,
+    val keepComposingTextOnConversion: Boolean = false,
     val reconversionEnabled: Boolean,
     val conversionKeySwipePreference: Boolean,
     val physicalKeyboardInputMode: String,
@@ -408,12 +412,14 @@ data class ImePreferencesSnapshot(
                 zeroQueryDisplayAsNormalCandidate =
                     appPreference.zero_query_display_as_normal_candidate_preference,
                 zeroQueryToggleEnabled = appPreference.zero_query_toggle_visibility_preference,
+                zeroQueryIncludeParticlesAndPunctuation =
+                    appPreference.zero_query_include_particles_and_punctuation_preference,
                 hankakuPreference = appPreference.space_hankaku_preference ?: false,
                 customDirectModeSpaceHankakuPreference =
                     appPreference.custom_direct_mode_space_hankaku_preference ?: true,
-                isLiveConversionEnable = appPreference.live_conversion_preference ?: false,
+                isLiveConversionEnable = appPreference.live_conversion_preference ?: true,
                 liveConversionStartLength =
-                    appPreference.live_conversion_start_length_preference ?: 1,
+                    appPreference.live_conversion_start_length_preference ?: 2,
                 liveConversionCandidateYomiTextSize = appPreference.live_conversion_candidate_yomi_size,
                 liveConversionCandidateYomiMode = appPreference.live_conversion_candidate_yomi_mode,
                 showLiveConversionCandidateYomi =
@@ -520,7 +526,7 @@ data class ImePreferencesSnapshot(
                 qwertyRomajiShiftConversionPreference =
                     appPreference.qwerty_romaji_shift_conversion_preference,
                 isNgWordEnable = appPreference.ng_word_preference ?: true,
-                deleteKeyHighLight = appPreference.delete_key_high_light_preference ?: true,
+                deleteKeyHighLight = appPreference.deleteTapSelectsPreviousCandidate,
                 customDirectInputReplaceComposingPreference =
                     appPreference.custom_direct_input_replace_composing_preference,
                 customKeyboardSuggestionPreference =
@@ -590,6 +596,10 @@ data class ImePreferencesSnapshot(
                 sumireJapaneseKeymapGuide = appPreference.sumire_keymap_guide_japanese,
                 sumireEnglishKeymapGuide = appPreference.sumire_keymap_guide_english,
                 sumireNumberKeymapGuide = appPreference.sumire_keymap_guide_number,
+                tenkeyEnglishShiftModePreference =
+                    appPreference.tenkey_english_shift_mode_preference,
+                sumireEnglishShiftModePreference =
+                    appPreference.sumire_english_shift_mode_preference,
                 customKeymapGuide = appPreference.flick_keymap_guide_layout ?: false,
                 flickGuideTextSizeSp = appPreference.flick_guide_text_size_sp_preference ?: 9,
                 flickGuideMaxCharacters =
@@ -604,6 +614,8 @@ data class ImePreferencesSnapshot(
                 keyboardCornerBottomRight = appPreference.keyboard_corner_bottom_right_preference,
                 bunsetsuSeparation = appPreference.bunsetsu_separation_preference,
                 bunsetsuCursorMove = appPreference.bunsetsu_cursor_move_preference,
+                keepComposingTextOnConversion =
+                    appPreference.conversion_keep_composing_text_preference,
                 reconversionEnabled = appPreference.reconversion_preference,
                 conversionKeySwipePreference =
                     appPreference.conversion_key_swipe_cursor_move_preference,
