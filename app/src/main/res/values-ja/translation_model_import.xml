@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="translation_model_import_title">翻訳モデル</string>
+    <string name="translation_model_import_intro">オフライン翻訳用の microPLaMo モデルファイル（.p3q）を読み込みます。</string>
+    <string name="translation_model_import_instructions_title">セットアップ手順</string>
+    <string name="translation_model_import_instructions">1. パソコンで microPLaMo の plamo3_compress.py を使い、PLaMo 3 Translate 0.8B の .p3q ファイルを作成します。たとえば q4_full プリセットでは約 480 MB、q4_jaen64 では約 407 MB のファイルになります。\n\n2. USB ケーブルやファイル管理アプリを使って、.p3q ファイルを端末（例: Download フォルダ）にコピーします。\n\n3. 下の「モデルファイルを選択」をタップし、ファイルを選びます。モデルは検証されたあと、キーボード専用の内部ストレージにコピーされます。\n\nネットワーク接続は使用しません。コピーが終わるまでこの画面を開いたままにしてください。読み込みにはモデルファイルと同程度の空きストレージが必要です。</string>
+    <string name="translation_model_import_note">対応しているのは PLaMo 3 Translate 0.8B 用の microPLaMo .p3q ファイルのみです。不完全なファイル、破損したファイル、別のモデルのファイルは拒否され、以前に読み込んだモデルは変更されません。</string>
+    <string name="translation_model_import_current_model">現在のモデル: %1$s</string>
+    <string name="translation_model_import_no_model">翻訳モデルはまだ読み込まれていません。</string>
+    <string name="translation_model_import_choose">モデルファイルを選択</string>
+    <string name="translation_model_import_close">閉じる</string>
+    <string name="translation_model_import_checking">選択したファイルを確認しています…</string>
+    <string name="translation_model_import_copying">モデルをコピーしています… %1$s</string>
+    <string name="translation_model_import_success">モデルを読み込みました。この画面を閉じてキーボードに戻れます。</string>
+    <string name="translation_model_import_cancelled">ファイルが選択されませんでした。</string>
+    <string name="translation_model_import_error_read">選択したファイルを読み込めませんでした。</string>
+    <string name="translation_model_import_error_not_p3q">このファイルは microPLaMo モデル（.p3q）ではありません。</string>
+    <string name="translation_model_import_error_version">このモデルファイルは対応していない形式バージョンです。</string>
+    <string name="translation_model_import_error_size">このモデルファイルは対応していないサイズです。</string>
+    <string name="translation_model_import_error_unsupported_model">このモデルファイルは対応している PLaMo 3 Translate 0.8B 用の microPLaMo モデルではありません。</string>
+    <string name="translation_model_import_error_invalid">このモデルファイルは不完全か、ヘッダーまたはトークナイザーが無効です。</string>
+    <string name="translation_model_import_error_space">このモデルを読み込むための空きストレージが不足しています。</string>
+    <string name="translation_model_import_error_copy">モデルを保存できませんでした。空きストレージを確認して再度お試しください。</string>
+    <string name="translation_model_import_picker_unavailable">この端末では利用できるファイル選択画面がありません。</string>
+</resources>

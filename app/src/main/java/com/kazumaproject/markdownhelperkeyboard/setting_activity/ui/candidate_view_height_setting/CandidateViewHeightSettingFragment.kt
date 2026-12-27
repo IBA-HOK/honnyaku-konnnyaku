@@ -347,7 +347,7 @@ class CandidateViewHeightSettingFragment : Fragment() {
         suggestionAdapter.setCandidateYomiMode(appPreference.live_conversion_candidate_yomi_mode)
         suggestionAdapter.setCandidateYomiTextSize(appPreference.live_conversion_candidate_yomi_size.toFloat())
         suggestionAdapter.setShowCandidateYomiForLiveConversion(
-            (appPreference.live_conversion_preference ?: false) &&
+            (appPreference.live_conversion_preference ?: true) &&
                 (appPreference.live_conversion_candidate_yomi_preference ?: false)
         )
         if (appPreference.theme_mode == "custom") {

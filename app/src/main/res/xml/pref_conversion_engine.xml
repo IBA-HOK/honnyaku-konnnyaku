@@ -66,14 +66,14 @@
         android:summary="@string/settings_engine_live_summary">
 
         <SwitchPreferenceCompat
-            android:defaultValue="false"
+            android:defaultValue="true"
             android:key="live_conversion_preference"
             android:summaryOff="@string/live_conversion_summary_off"
             android:summaryOn="@string/live_conversion_summary_on"
             android:title="@string/live_conversion_title" />
 
         <SeekBarPreference
-            android:defaultValue="1"
+            android:defaultValue="2"
             android:dependency="live_conversion_preference"
             android:key="live_conversion_start_length_preference"
             android:max="10"

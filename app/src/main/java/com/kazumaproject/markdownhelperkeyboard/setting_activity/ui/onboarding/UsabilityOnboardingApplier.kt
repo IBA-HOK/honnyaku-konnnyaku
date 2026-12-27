@@ -120,7 +120,7 @@ internal class UsabilityOnboardingApplier(
             spaceSwipeCursor = appPreference.conversion_key_swipe_cursor_move_preference,
             deleteLeftFlick = appPreference.delete_key_left_flick_preference,
             liveConversion = appPreference.live_conversion_preference == true,
-            liveStartLength = (appPreference.live_conversion_start_length_preference ?: 1)
+            liveStartLength = (appPreference.live_conversion_start_length_preference ?: 2)
                 .coerceIn(UsabilityOnboardingDraft.MIN_LIVE_START_LEN, UsabilityOnboardingDraft.MAX_LIVE_START_LEN),
             liveShowYomi = appPreference.live_conversion_candidate_yomi_preference == true,
             zeroQuery = appPreference.zero_query_suggestion_preference,

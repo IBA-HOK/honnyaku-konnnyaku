@@ -175,8 +175,8 @@ class SettingReclassificationTest {
         val live = optimization.findPreference<SwitchPreferenceCompat>(liveKey)!!
         val length = optimization.findPreference<SeekBarPreference>(lengthKey)!!
         val flick = optimization.findPreference<SwitchPreferenceCompat>(flickKey)!!
-        assertFalse(live.isChecked)
-        assertFalse(length.isEnabled)
+        assertTrue(live.isChecked)
+        assertTrue(length.isEnabled)
         assertEquals(4, length.value)
         assertEquals(1, length.min)
         assertEquals(10, length.max)

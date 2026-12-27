@@ -226,7 +226,7 @@ class CandidateDisplayPreferenceFragment : CommonPreferenceFragment() {
 
     private fun syncDependencies() {
         if (preferenceScreen == null) return
-        val live = AppPreference.live_conversion_preference ?: false
+        val live = AppPreference.live_conversion_preference ?: true
         findPreference<Preference>("live_conversion_candidate_yomi_preference")?.isEnabled = live
         findPreference<Preference>("settings_theme_enable_live_conversion_link")?.conditionVisible = !live
         val custom = AppPreference.theme_mode == "custom" && AppPreference.keyboardSkin == KeyboardSkinId.DEFAULT

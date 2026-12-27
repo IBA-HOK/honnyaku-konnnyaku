@@ -1096,7 +1096,7 @@ open class CommonPreferenceFragment : AsyncPreferenceFragment() {
         findPreference<SwitchPreferenceCompat>("live_conversion_preference")?.isChecked =
             appPreference.live_conversion_preference == true
         findPreference<SeekBarPreference>("live_conversion_start_length_preference")?.value =
-            appPreference.live_conversion_start_length_preference ?: 1
+            appPreference.live_conversion_start_length_preference ?: 2
         val guideSettings = com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.ComposingGuideSettings(
             androidx.preference.PreferenceManager.getDefaultSharedPreferences(requireContext()))
         findPreference<ListPreference>("composing_guide_display_mode")?.isEnabled = guideSettings.textEnabled && guideSettings.enabled

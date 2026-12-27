@@ -1,3 +1,38 @@
+# ほんやくコンニャク
+
+[JapaneseKeyboard](https://github.com/KazumaProject/JapaneseKeyboard) をベースに、[microPLaMo](https://github.com/IBA-HOK/microPLaMo/tree/2bcc9ccd9a5543dce76d4d9bfe4d43fe10c38753) の端末内翻訳を組み込んだ Android キーボードです。下のストアリンクはフォーク元のもので、翻訳版ではありません。
+
+1. このリポジトリで `./gradlew :app:assembleLiteStandardDebug` を実行し、生成された APK をインストール。Android のキーボード設定で「ほんやくコンニャク Lite」を有効化します。
+2. 標準設定では、かなを2文字以上入力すると変換キーなしで漢字交じりの候補を表示します。確定前に別の候補を選べます。開始文字数とオン・オフは「ライブ変換」で変更できます。
+3. 下記の手順で作成した `translation.p3q` を端末に転送し、通常のキーボード上部の「モデル」から読み込みます。モデルは APK に含まれません。
+4. 「日→英」をオンにすると、上段にカーソル前の現在行（直近180 UTF-16単位まで）、下段に英訳を表示します。入力を短く止めると更新します。処理時間は端末と文の長さによります。長文は横スクロール、訳文をタップするとコピーできます。入力先の文章は書き換えません。
+
+翻訳は端末内で完結し、入力内容をサーバーに送信しません。翻訳エンジンは arm64-v8a（dotprod・fp16 対応）と x86_64 用です。パスワード・プライベート入力やフローティング、全画面モードは翻訳対象外です。スイッチの状態は保存されます。オンの間は既に入力されている文も対象になるため、不要なときはオフにしてください。
+
+<p align="center">
+  <img src="docs/translation/preview.png" width="35%" alt="入力中の日本語と英訳を2段で表示">
+  <img src="docs/translation/kanji.png" width="35%" alt="変換キーを押さず「やま」が「山」に変わり、Mountain と表示">
+</p>
+
+### モデルの準備（PC）
+
+[PLaMo 3 Translate 0.8B の利用条件](https://huggingface.co/pfnet/plamo-3-translate-0.8b/blob/main/LICENSE/ja)を確認してください。Python 3 と NumPy、約 2.5 GB の空き容量が必要です。信頼できるモデルのみ読み込んでください。
+
+```bash
+git clone https://github.com/IBA-HOK/microPLaMo.git
+git -C microPLaMo checkout 2bcc9ccd9a5543dce76d4d9bfe4d43fe10c38753
+mkdir -p plamo3_ref
+for name in config.json tokenizer.jsonl model.safetensors; do
+  curl -fL "https://huggingface.co/pfnet/plamo-3-translate-0.8b/resolve/81cf269eda669a128657aae7337fe6518eda772a/$name" -o "plamo3_ref/$name" || exit 1
+done
+python3 microPLaMo/tools/plamo3_compress.py --model-dir plamo3_ref --out translation.p3q --preset q4_full
+adb push translation.p3q /sdcard/Download/
+```
+
+---
+
+## フォーク元の説明
+
 <p align="center"><a href="#english">English</a>　·　<a href="docs/keyboards.md">キーボード一覧</a>　·　<a href="docs/features.md">変換と入力補正</a>　·　<a href="CONTRIBUTING.md">貢献について</a></p>
 
 <p align="center"><img src="https://github.com/user-attachments/assets/8736be87-8c75-472c-bb8e-fb6dcd043fe6" width="100%" alt="スミレ 日本語キーボード。す・み・れとフリック入力して、候補から「スミレ」を確定する様子"></p>

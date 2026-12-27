@@ -61,6 +61,13 @@
             android:theme="@style/Theme.MarkdownKeyboard.PhotoPickerBridge" />
 
         <activity
+            android:name=".translation.ModelImportActivity"
+            android:taskAffinity=""
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:label="@string/translation_model_import_title" />
+
+        <activity
             android:name=".ime_service.voice_input.VoicePermissionBridgeActivity"
             android:taskAffinity=""
             android:exported="false"

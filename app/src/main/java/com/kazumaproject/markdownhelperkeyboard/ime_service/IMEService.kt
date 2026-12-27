@@ -1,5 +1,6 @@
 package com.kazumaproject.markdownhelperkeyboard.ime_service
 
+import com.kazumaproject.markdownhelperkeyboard.translation.TranslationBar
 import com.kazumaproject.custom_keyboard.data.KeyboardLayoutOrigin
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateCorrectionOptions
 import com.kazumaproject.markdownhelperkeyboard.gemma.floating.GemmaFloatingSettings
@@ -3917,6 +3918,25 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     } }
     private var feverExpandedWindow = false
     private var feverWindowHost: FrameLayout? = null
+    private var translationBar: TranslationBar? = null
+    private var translationHeight = 0
+    private var dockedBaseHeight: Int? = null
+
+    private fun translationEditor(): InputConnection? {
+        val info = currentInputEditorInfo ?: return null
+        if (!isInputViewActive || isKeyboardFloatingMode == true || isFullscreenMode ||
+            physicalKeyboardEnable.replayCache.firstOrNull() == true || isPrivateMode ||
+            dictionaryInputConnection != null || keyboardTrialTarget != null ||
+            currentInputType.isPassword() || getCurrentInputTypeForIME2(info).isPassword() ||
+            info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0 ||
+            info.inputType and android.text.InputType.TYPE_MASK_CLASS != android.text.InputType.TYPE_CLASS_TEXT
+        ) return null
+        return currentInputConnection
+    }
+
+    private fun refreshTranslationBar() {
+        translationBar?.showForEditor(translationEditor() != null)
+    }
     private var keyboardSkinId = KeyboardSkinId.DEFAULT
     private var keyboardThemeMode: String? = "default"
     private var customThemeBgColor: Int? = Color.WHITE
@@ -6588,6 +6608,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
+        translationBar?.showForEditor(false)
         val hadActiveComposingOnRestart = restarting && hasAnyActiveEditorComposing()
         val restartCommittedText = inputString.value
         val restartTail = stringInTail.get()
@@ -9260,6 +9281,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         syncQwertyEnglishDirectInputPreference()
         syncNgramDictionaryPreferences()
         isInputViewActive = true
+        refreshTranslationBar()
         cancelIdleMemoryReleaseAndPrewarm()
         refreshFever()
         refreshFloatingCursor()
@@ -9628,6 +9650,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     override fun onWindowShown() {
         super.onWindowShown()
+        refreshTranslationBar()
         keyVibrationFeedbackController.invalidateSnapshotCache()
         cancelIdleMemoryReleaseAndPrewarm()
         if (!hasLoadedClipboardPreviewSnapshot) {
@@ -9645,6 +9668,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onFinishInput() {
+        translationBar?.showForEditor(false)
         clearZeroQueryCommittedContext()
         clearZeroQueryAllState(refresh = false)
         clearClipboardPreviewSnapshotPending()
@@ -9693,6 +9717,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        translationBar?.showForEditor(false)
         val hadActiveComposing = hasAnyActiveEditorComposing()
         clearClipboardPreviewSnapshotPending()
         lastAppliedUpdatingLayoutKey = null
@@ -9791,6 +9816,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onWindowHidden() {
+        translationBar?.showForEditor(false)
         clearZeroQueryCommittedContext()
         clearZeroQueryAllState(refresh = false)
         val hadActiveComposing = hasAnyActiveEditorComposing()
@@ -10025,6 +10051,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onDestroy() {
+        translationBar?.showForEditor(false)
+        translationBar = null
         // Flip serviceDestroyed atomically under candidateRerankerLock and cancel background
         // scopes/jobs BEFORE releasing native engines so in-flight startup warmup coroutines
         // cannot lazily construct or re-create CandidateReranker, KanaTypoCorrector,
@@ -12753,9 +12781,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             container.addOnLayoutChangeListener(keyboardContainerLayoutListener)
             refreshImeWindowSafeInsetsFromRoot(container)
             fever.stop()
+            translationBar?.showForEditor(false)
             container.removeAllViews()
             mainLayoutBinding?.root?.let { newRootView ->
                 container.addView(newRootView)
+                val bar = TranslationBar(this, scope, ::translationEditor, editorMutationRevision::current) { height ->
+                    translationHeight = height
+                    val params = newRootView.layoutParams as FrameLayout.LayoutParams
+                    if (params.topMargin != height) {
+                        params.topMargin = height
+                        newRootView.layoutParams = params
+                    }
+                    updateDockedCandidateContainerHeight(dockedBaseHeight, dockedCandidateHeightStabilized)
+                }
+                translationBar = bar
+                container.addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0))
+                refreshTranslationBar()
                 gemmaMediaPanelController?.attachTo(container)
                 aiVoiceInputController?.attachTo(container)
                 attachVoiceInputStatusHosts()
@@ -13309,6 +13350,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         super.onUpdateSelection(
             oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd
         )
+        translationBar?.changed()
         val selectionChanged = oldSelStart != newSelStart || oldSelEnd != newSelEnd
         if (selectionChanged) {
             horizontalCursorSelectionRevision.incrementAndGet()
@@ -15631,6 +15673,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         val floatingWasAlreadyShowing = floatingKeyboardView?.isShowing == true
         this.isKeyboardFloatingMode = isFloatingMode
+        refreshTranslationBar()
         composingGuide?.refresh()
         refreshZenzFloatingCandidates()
         updateImeWindowBlurForCurrentMode()
@@ -15736,6 +15779,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun ensureFloatingInputHostLayout(mainView: MainLayoutBinding) {
+        translationBar?.showForEditor(false)
         updateDockedCandidateContainerHeight(null)
         (mainView.root.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
             params.width = ViewGroup.LayoutParams.MATCH_PARENT
@@ -27732,6 +27776,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     }
                     setupSuminagashiInkEffect(mainView, floatingKeyboardBinding)
                 }
+                // Physical mode expands the host to the whole screen and clears its top margin.
+                refreshTranslationBar()
                 updateShortcutActiveStates()
                 Timber.d("isPhysicalKeyboardEnable: $isPhysicalKeyboardEnable")
             }
@@ -29785,9 +29831,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun updateDockedCandidateContainerHeight(heightPx: Int?, stabilizeInsets: Boolean = false) {
         val container = keyboardContainer ?: return
+        dockedBaseHeight = heightPx
         dockedCandidateContainerActive = heightPx != null
         dockedCandidateHeightStabilized = heightPx != null && stabilizeInsets
-        val height = heightPx ?: ViewGroup.LayoutParams.WRAP_CONTENT
+        val height = heightPx?.plus(translationHeight) ?: ViewGroup.LayoutParams.WRAP_CONTENT
         val params = container.layoutParams ?: FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, height
         )
@@ -30928,6 +30975,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             input.lastOrNull()?.let { it.isLatinAlphabet() || it in 'ａ'..'ｚ' } == true
 
     private fun shouldStartLiveConversion(input: String): Boolean {
+        if (currentInputType in passwordTypes || currentInputType.isPassword()) return false
         if (isCustomRomajiPendingLatinInput(input)) return false
         if (JapaneseReadingEstimator.containsKanji(input)) return false
         return isLiveConversionEnable == true && input.length >= liveConversionStartLength
@@ -43926,6 +43974,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         cancelCandidateTranslationIfPreEditMutates()
         val deleted = connection.deleteSurroundingText(p0, p1)
         if (deleted) {
+            runOnMainThread { translationBar?.changed() }
             if (voiceSessionMutationDepth == 0) {
                 notifyVoiceSessionOfUserEdit()
             }
@@ -43944,6 +43993,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         cancelCandidateTranslationIfPreEditMutates()
         val deleted = connection.deleteSurroundingTextInCodePoints(p0, p1)
         if (deleted) {
+            runOnMainThread { translationBar?.changed() }
             if (voiceSessionMutationDepth == 0) {
                 notifyVoiceSessionOfUserEdit()
             }
@@ -43974,6 +44024,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (boundaryCaret != null) editor.beginBatchEdit()
         try {
             if (!editor.setComposingText(text, cursorPosition)) return false
+            runOnMainThread { translationBar?.changed() }
             val requestedOffset = if (cursorPosition > 0) visible.length + cursorPosition - 1 else cursorPosition
             val caretOffset = if (boundaryCaret != null && editor.setSelection(boundaryCaret, boundaryCaret)) {
                 visible.length - tail.length
@@ -44098,6 +44149,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val committed = connection.commitText(p0, p1)
         fever.committed(p0, committed, _keyboardSymbolViewState.value.isShown)
         if (committed) {
+            runOnMainThread { translationBar?.changed() }
             val promotedDuringThisCommit =
                 inCandidateCommit && !wasPromotedBeforeCommit && tailPromotedDuringCommit
             if (!promotedDuringThisCommit) {

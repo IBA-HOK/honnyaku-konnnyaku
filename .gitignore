@@ -29,3 +29,8 @@ app/liteStandard
 .cache/classified-distribution/
 
 tools/classified-dictionaries/__pycache__/
+
+# Local translation model and conversion inputs (not bundled in the APK).
+*.p3q
+/plamo3_ref/
+/microPLaMo/

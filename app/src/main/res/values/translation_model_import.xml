@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="translation_model_import_title">Translation model</string>
+    <string name="translation_model_import_intro">Import a microPLaMo model file (.p3q) for offline translation.</string>
+    <string name="translation_model_import_instructions_title">Setup instructions</string>
+    <string name="translation_model_import_instructions">1. On a computer, create a microPLaMo .p3q file for PLaMo 3 Translate 0.8B with the plamo3_compress.py tool. For example, the q4_full preset produces a file of about 480 MB, and q4_jaen64 produces one of about 407 MB.\n\n2. Copy the .p3q file to this device, for example into the Download folder, using a USB cable or a file manager.\n\n3. Tap “Choose model file” below and select the file. The model is checked and copied into the keyboard’s private storage.\n\nNo network connection is used. Keep this screen open until the copy finishes. Importing needs free storage roughly equal to the size of the model file.</string>
+    <string name="translation_model_import_note">Only microPLaMo .p3q files for PLaMo 3 Translate 0.8B are supported. Files that are incomplete, corrupted, or from another model are rejected, and the previously imported model is left unchanged.</string>
+    <string name="translation_model_import_current_model">Current model: %1$s</string>
+    <string name="translation_model_import_no_model">No translation model is installed yet.</string>
+    <string name="translation_model_import_choose">Choose model file</string>
+    <string name="translation_model_import_close">Close</string>
+    <string name="translation_model_import_checking">Checking the selected file…</string>
+    <string name="translation_model_import_copying">Copying the model… %1$s</string>
+    <string name="translation_model_import_success">Model imported. You can close this screen and return to the keyboard.</string>
+    <string name="translation_model_import_cancelled">No file selected.</string>
+    <string name="translation_model_import_error_read">Could not read the selected file.</string>
+    <string name="translation_model_import_error_not_p3q">This file is not a microPLaMo model (.p3q).</string>
+    <string name="translation_model_import_error_version">This model file uses an unsupported format version.</string>
+    <string name="translation_model_import_error_size">This model file has an unsupported size.</string>
+    <string name="translation_model_import_error_unsupported_model">This model file is not a supported PLaMo 3 Translate 0.8B microPLaMo model.</string>
+    <string name="translation_model_import_error_invalid">This model file is incomplete or has an invalid header or tokenizer.</string>
+    <string name="translation_model_import_error_space">Not enough free storage to import this model.</string>
+    <string name="translation_model_import_error_copy">Could not save the model. Check free storage and try again.</string>
+    <string name="translation_model_import_picker_unavailable">No file picker is available on this device.</string>
+</resources>

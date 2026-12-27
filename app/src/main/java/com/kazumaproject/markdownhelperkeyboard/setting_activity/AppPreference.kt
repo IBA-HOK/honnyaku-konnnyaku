@@ -584,8 +584,8 @@ object AppPreference {
     private val SPACE_HANKAKU_ENABLE = Pair("space_key_preference", false)
     private val CUSTOM_DIRECT_MODE_SPACE_HANKAKU_ENABLE =
         Pair("custom_direct_mode_space_hankaku_preference", true)
-    private val LIVE_CONVERSION_ENABLE = Pair("live_conversion_preference", false)
-    private val LIVE_CONVERSION_START_LENGTH = Pair("live_conversion_start_length_preference", 1)
+    private val LIVE_CONVERSION_ENABLE = Pair("live_conversion_preference", true)
+    private val LIVE_CONVERSION_START_LENGTH = Pair("live_conversion_start_length_preference", 2)
     const val LIVE_CONVERSION_CANDIDATE_YOMI_MODE_KEY = "live_conversion_candidate_yomi_mode_preference"
     const val CANDIDATE_YOMI_MODE_WHOLE = "whole"
     const val CANDIDATE_YOMI_MODE_RUBY = "ruby"
@@ -3124,7 +3124,7 @@ object AppPreference {
     var live_conversion_preference: Boolean?
         get() = preferences.getBoolean(LIVE_CONVERSION_ENABLE.first, LIVE_CONVERSION_ENABLE.second)
         set(value) = preferences.edit {
-            it.putBoolean(LIVE_CONVERSION_ENABLE.first, value ?: false)
+            it.putBoolean(LIVE_CONVERSION_ENABLE.first, value ?: LIVE_CONVERSION_ENABLE.second)
         }
 
     var live_conversion_start_length_preference: Int?

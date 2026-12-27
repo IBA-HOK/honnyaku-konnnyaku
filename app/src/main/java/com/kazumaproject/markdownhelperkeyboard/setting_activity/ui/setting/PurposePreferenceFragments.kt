@@ -126,7 +126,7 @@ internal fun syncKeepComposingTextPrioritySummary(
     context: Context,
 ) {
     preference ?: return
-    val liveOn = preferences.getBoolean("live_conversion_preference", false)
+    val liveOn = preferences.getBoolean("live_conversion_preference", true)
     val bunsetsuOn = preferences.getBoolean("conversion_bunsetsu_separation_preference", false)
     preference.summaryOff = context.getString(R.string.conversion_keep_composing_text_summary_off)
     preference.summaryOn = when {

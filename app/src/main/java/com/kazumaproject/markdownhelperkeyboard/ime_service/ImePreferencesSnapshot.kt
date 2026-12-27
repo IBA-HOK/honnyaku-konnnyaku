@@ -417,9 +417,9 @@ data class ImePreferencesSnapshot(
                 hankakuPreference = appPreference.space_hankaku_preference ?: false,
                 customDirectModeSpaceHankakuPreference =
                     appPreference.custom_direct_mode_space_hankaku_preference ?: true,
-                isLiveConversionEnable = appPreference.live_conversion_preference ?: false,
+                isLiveConversionEnable = appPreference.live_conversion_preference ?: true,
                 liveConversionStartLength =
-                    appPreference.live_conversion_start_length_preference ?: 1,
+                    appPreference.live_conversion_start_length_preference ?: 2,
                 liveConversionCandidateYomiTextSize = appPreference.live_conversion_candidate_yomi_size,
                 liveConversionCandidateYomiMode = appPreference.live_conversion_candidate_yomi_mode,
                 showLiveConversionCandidateYomi =

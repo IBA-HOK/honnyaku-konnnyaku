@@ -47,7 +47,7 @@ android {
     }
 
     defaultConfig {
-        applicationId "com.kazumaproject.markdownhelperkeyboard"
+        applicationId "com.ibahok.honnyakukonnyaku"
         minSdk 24
         targetSdk 37
         versionCode 999
