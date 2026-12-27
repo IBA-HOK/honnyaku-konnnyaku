@@ -264,9 +264,15 @@ internal class TranslationBar(
             return
         }
         val rawInput = sourceEditor.text?.toString().orEmpty()
-        val input = translationSource(rawInput)
+        val source = directTranslationInput(rawInput)
+        val input = source.text
         if (input.isEmpty()) {
-            finalizeRealEditorComposing()
+            val whitespace = source.withTranslation("")
+            if (whitespace.isNotEmpty()) {
+                commitOutputToRealEditor(whitespace)
+            } else {
+                finalizeRealEditorComposing()
+            }
             clearSourceAndPending()
             afterCommit()
             return
@@ -274,7 +280,7 @@ internal class TranslationBar(
 
         // If we already have the exact translation for this input, commit synchronously.
         if (input == lastTranslatedInput && lastTranslatedOutput.isNotEmpty()) {
-            commitOutputToRealEditor(lastTranslatedOutput)
+            commitOutputToRealEditor(source.withTranslation(lastTranslatedOutput))
             clearSourceAndPending()
             result.setText(R.string.translation_direct_hint)
             afterCommit()
@@ -294,10 +300,10 @@ internal class TranslationBar(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                lastTranslatedOutput
+                if (lastTranslatedInput == input) lastTranslatedOutput else ""
             }
             if (generation != token) return@launch
-            val toCommit = output.ifEmpty { input }
+            val toCommit = source.withTranslation(output.ifEmpty { input })
             commitOutputToRealEditor(toCommit)
             clearSourceAndPending()
             result.setText(R.string.translation_direct_hint)
@@ -321,21 +327,41 @@ internal class TranslationBar(
         pending?.cancel()
         pending = null
         val token = generation
-        val input = translationSource(rawText)
+        val source = directTranslationInput(rawText)
+        val input = source.text
+        val connection = realEditor() ?: return
 
         if (input.isEmpty()) {
             lastTranslatedInput = ""
             lastTranslatedOutput = ""
-            if (hasActiveComposingInRealEditor) {
-                realEditor()?.setComposingText("", 1)
-                realEditor()?.finishComposingText()
-                hasActiveComposingInRealEditor = false
+            val whitespace = source.withTranslation("")
+            if (whitespace.isNotEmpty()) {
+                // Space-only input is real text; never send it to the translation model.
+                result.text = whitespace
+                if (connection.setComposingText(whitespace, 1)) {
+                    hasActiveComposingInRealEditor = true
+                }
+            } else {
+                if (hasActiveComposingInRealEditor) {
+                    connection.setComposingText("", 1)
+                    connection.finishComposingText()
+                    hasActiveComposingInRealEditor = false
+                }
+                result.setText(R.string.translation_direct_hint)
             }
-            result.setText(R.string.translation_direct_hint)
             return
         }
 
-        val connection = realEditor() ?: return
+        // Adding/removing only surrounding whitespace needs no new model inference.
+        if (input == lastTranslatedInput && lastTranslatedOutput.isNotEmpty()) {
+            val formatted = source.withTranslation(lastTranslatedOutput)
+            result.text = formatted
+            if (connection.setComposingText(formatted, 1)) {
+                hasActiveComposingInRealEditor = true
+            }
+            return
+        }
+
         val version = revision()
         result.setText(R.string.translation_working)
         pending = scope.launch {
@@ -348,9 +374,11 @@ internal class TranslationBar(
                 if (!current()) return@launch
                 lastTranslatedInput = input
                 lastTranslatedOutput = output
-                result.text = output.ifEmpty { context.getString(R.string.translation_empty) }
-                if (output.isNotEmpty() && version <= revision()) {
-                    connection.setComposingText(output, 1)
+                val formatted = source.withTranslation(output)
+                result.text = if (output.isEmpty()) context.getString(R.string.translation_empty) else formatted
+                if (output.isNotEmpty() && version <= revision() &&
+                    connection.setComposingText(formatted, 1)
+                ) {
                     hasActiveComposingInRealEditor = true
                 }
             } catch (e: CancellationException) {
