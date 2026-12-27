@@ -252,7 +252,7 @@ class ModelDownloadService : Service() {
         fun cancelIntent(context: Context): Intent =
             Intent(context, ModelDownloadService::class.java).setAction(ACTION_CANCEL)
 
-        fun errorMessageRes(error: OfficialModelInstaller.Error?): Int = when (error) {
+        internal fun errorMessageRes(error: OfficialModelInstaller.Error?): Int = when (error) {
             OfficialModelInstaller.Error.UNSUPPORTED_DEVICE ->
                 R.string.translation_model_download_unsupported
 

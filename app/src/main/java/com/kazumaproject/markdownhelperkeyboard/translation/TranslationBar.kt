@@ -44,16 +44,7 @@ internal class TranslationBar(
     private val onSourceWordTap: (EditText, Int, Int) -> Unit,
 ) : LinearLayout(context) {
 
-    private inner class SourceInputEditText(context: Context) : ImeLocalTextInputEditText(context) {
-        var suppressSelectionCallback = false
-
-        override fun onSelectionChanged(selStart: Int, selEnd: Int) {
-            super.onSelectionChanged(selStart, selEnd)
-            if (!suppressSelectionCallback && isDirectTranslationActive) {
-                onSourceWordTap(this, selStart, selEnd)
-            }
-        }
-    }
+    private var suppressSelectionCallback = false
 
     private val prefs = context.getSharedPreferences("microplamo", Context.MODE_PRIVATE)
     private val model = File(context.filesDir, "translation.p3q")
@@ -75,7 +66,12 @@ internal class TranslationBar(
 
     private fun dp(size: Int) = (size * resources.displayMetrics.density + .5f).toInt()
 
-    private val sourceEditor = SourceInputEditText(context).apply {
+    private val sourceEditor = ImeLocalTextInputEditText(context).apply {
+        onSelectionChangedListener = { editor, selStart, selEnd ->
+            if (!suppressSelectionCallback && isDirectTranslationActive) {
+                onSourceWordTap(editor, selStart, selEnd)
+            }
+        }
         setSingleLine(true)
         setTextColor(Color.WHITE)
         setHintTextColor(0xff94a3b8.toInt())
@@ -218,11 +214,11 @@ internal class TranslationBar(
         lastTranslatedInput = ""
         lastTranslatedOutput = ""
         suppressTextWatcher = true
-        sourceEditor.suppressSelectionCallback = true
+        suppressSelectionCallback = true
         try {
             sourceEditor.setText("")
         } finally {
-            sourceEditor.suppressSelectionCallback = false
+            suppressSelectionCallback = false
             suppressTextWatcher = false
         }
         result.text = ""

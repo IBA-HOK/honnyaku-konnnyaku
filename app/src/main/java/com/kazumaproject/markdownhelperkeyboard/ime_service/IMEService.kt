@@ -4096,8 +4096,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 realConn.performEditorAction(actionId)
             },
             commitNewline = {
-                realConn.commitText("
-", 1)
+                realConn.commitText("\n", 1)
                 editorMutationRevision.advance()
             },
         )
