@@ -4,7 +4,7 @@
 
 1. このリポジトリで `./gradlew :app:assembleLiteStandardDebug` を実行し、生成された APK をインストール。Android のキーボード設定で「ほんやくコンニャク Lite」を有効化します。
 2. 標準設定では、かなを2文字以上入力すると変換キーなしで漢字交じりの候補を表示します。確定前に別の候補を選べます。開始文字数とオン・オフは「ライブ変換」で変更できます。
-3. 下記の手順で作成した `translation.p3q` を端末に転送し、通常のキーボード上部の「モデル」から読み込みます。モデルは APK に含まれません。
+3. 通常のキーボード上部の「モデル」を開き、「公式モデルをダウンロード」をタップします。公式 Hugging Face の PLaMo 3 Translate 0.8B（約 1.7 GB）を取得し、端末内で `.p3q` に変換・検証してインストールします。Wi-Fi 接続と約 2.3 GB の空き容量が必要です。モデルは APK に含まれません。PC で作成した `.p3q` を読み込む方法も残しています。
 4. 「日→英」をオンにすると、上段にカーソル前の現在行（直近180 UTF-16単位まで）、下段に英訳を表示します。入力を短く止めると更新します。処理時間は端末と文の長さによります。長文は横スクロール、訳文をタップするとコピーできます。入力先の文章は書き換えません。
 
 翻訳は端末内で完結し、入力内容をサーバーに送信しません。翻訳エンジンは arm64-v8a（dotprod・fp16 対応）と x86_64 用です。パスワード・プライベート入力やフローティング、全画面モードは翻訳対象外です。スイッチの状態は保存されます。オンの間は既に入力されている文も対象になるため、不要なときはオフにしてください。
@@ -14,7 +14,11 @@
   <img src="docs/translation/kanji.png" width="35%" alt="変換キーを押さず「やま」が「山」に変わり、Mountain と表示">
 </p>
 
-### モデルの準備（PC）
+### 公式モデルのダウンロード
+
+キーボードの「モデル」画面の「公式モデルをダウンロード」から、[公式リポジトリ](https://huggingface.co/pfnet/plamo-3-translate-0.8b)の固定リビジョンを取得できます。`config.json`、`tokenizer.jsonl`、`model.safetensors` の SHA-256 を検証後、microPLaMo の C++ コンバータで端末内変換し、モデルを検証してから安全に置き換えます。ダウンロード中も既存モデルは変更されません。オフライン翻訳自体はネットワークを使用しません。
+
+### モデルの準備（PC・手動インポート）
 
 [PLaMo 3 Translate 0.8B の利用条件](https://huggingface.co/pfnet/plamo-3-translate-0.8b/blob/main/LICENSE/ja)を確認してください。Python 3 と NumPy、約 2.5 GB の空き容量が必要です。信頼できるモデルのみ読み込んでください。
 
@@ -28,6 +32,34 @@ done
 python3 microPLaMo/tools/plamo3_compress.py --model-dir plamo3_ref --out translation.p3q --preset q4_full
 adb push translation.p3q /sdcard/Download/
 ```
+
+## GitHub Actions で自動 APK リリース
+
+`.github/workflows/release-apk.yml` が `dev` ブランチへの push、`v*` タグの push、または手動実行（Actions → Build and Release APK）で **Lite Standard の署名付き Release APK** をビルドし、GitHub Release と Actions の成果物へアップロードします。`dev` のビルドは `dev-build-<実行番号>` という prerelease タグになります。
+
+リポジトリの **Settings → Secrets and variables → Actions** に、次の 4 つの Repository secrets を登録してください。
+
+| Secret | 内容 |
+| --- | --- |
+| `KEYSTORE_BASE64` | リリース用 JKS キーストアファイルを Base64 エンコードした文字列 |
+| `KEYSTORE_PASSWORD` | キーストアのパスワード |
+| `KEY_ALIAS` | 署名鍵のエイリアス |
+| `KEY_PASSWORD` | 署名鍵のパスワード（キーストアと同じでも可） |
+
+まだキーストアがない場合は、PC で作成します。パスワードと `.jks` ファイルは失うと、インストール済みアプリを更新できなくなるため、安全な場所に保管してください。
+
+```bash
+keytool -genkeypair -v -keystore honnyaku-release.jks \
+  -alias honnyaku -keyalg RSA -keysize 4096 -validity 10000
+base64 -w0 honnyaku-release.jks > honnyaku-release.jks.b64
+
+gh secret set KEYSTORE_BASE64 < honnyaku-release.jks.b64
+gh secret set KEYSTORE_PASSWORD
+gh secret set KEY_ALIAS --body "honnyaku"
+gh secret set KEY_PASSWORD
+```
+
+`GITHUB_TOKEN` は GitHub が自動提供するため設定不要です。既存の `Android Release CI` は重い upstream 検証用として残し、自動タグリリースはこの新しいワークフローに任せています。ローカルで署名付き Release APK を作る場合は、`local.properties` の `KEYSTORE_FILE`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD` を設定するか、同名の環境変数を指定して `./gradlew :app:assembleLiteStandardRelease` を実行します。
 
 ---
 

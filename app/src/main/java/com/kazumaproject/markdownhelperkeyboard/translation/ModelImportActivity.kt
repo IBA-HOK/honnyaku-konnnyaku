@@ -46,6 +46,7 @@ class ModelImportActivity : ComponentActivity() {
 
     private lateinit var binding: ActivityTranslationModelImportBinding
     private var importJob: Job? = null
+    private var installJob: Job? = null
     private var pickerOpen = false
 
     private val modelFile: File
@@ -79,6 +80,7 @@ class ModelImportActivity : ComponentActivity() {
             WindowInsetsCompat.CONSUMED
         }
         binding.pickButton.setOnClickListener { launchModelPicker() }
+        binding.downloadButton.setOnClickListener { startOfficialDownload() }
         binding.closeButton.setOnClickListener { finish() }
         refreshInstalledModelLabel()
         cleanupStaleTemporaryFiles()
@@ -90,7 +92,7 @@ class ModelImportActivity : ComponentActivity() {
     }
 
     private fun launchModelPicker() {
-        if (pickerOpen || importJob?.isActive == true) return
+        if (pickerOpen || importJob?.isActive == true || installJob?.isActive == true) return
         pickerOpen = true
         try {
             modelPicker.launch(arrayOf("*/*"))
@@ -106,8 +108,9 @@ class ModelImportActivity : ComponentActivity() {
     }
 
     private fun startImport(uri: Uri) {
-        if (importJob?.isActive == true) return
+        if (importJob?.isActive == true || installJob?.isActive == true) return
         setImporting(true)
+        binding.importProgress.isIndeterminate = true
         setStatus(getString(R.string.translation_model_import_checking))
         importJob = lifecycleScope.launch {
             try {
@@ -129,6 +132,107 @@ class ModelImportActivity : ComponentActivity() {
                 setStatus(getString(R.string.translation_model_import_error_copy))
             } finally {
                 if (!isDestroyed) setImporting(false)
+            }
+        }
+    }
+
+    private fun startOfficialDownload() {
+        if (pickerOpen || importJob?.isActive == true || installJob?.isActive == true) return
+        if (!P3QConverter.isDeviceSupported()) {
+            setStatus(getString(R.string.translation_model_download_unsupported))
+            return
+        }
+        setImporting(true)
+        binding.importProgress.isIndeterminate = true
+        setStatus(getString(R.string.translation_model_download_preparing))
+        installJob = lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    OfficialModelInstaller(applicationContext).install { progress ->
+                        runOnUiThread {
+                            if (!isDestroyed) updateOfficialProgress(progress)
+                        }
+                    }
+                }
+                if (!isDestroyed) {
+                    setStatus(getString(R.string.translation_model_download_success))
+                    refreshInstalledModelLabel()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: OfficialModelInstaller.InstallException) {
+                Timber.w(error, "Official translation model installation failed")
+                if (!isDestroyed) {
+                    setStatus(
+                        getString(
+                            when (error.error) {
+                                OfficialModelInstaller.Error.UNSUPPORTED_DEVICE ->
+                                    R.string.translation_model_download_unsupported
+
+                                OfficialModelInstaller.Error.NOT_ENOUGH_SPACE ->
+                                    R.string.translation_model_download_error_space
+
+                                OfficialModelInstaller.Error.CHECKSUM_MISMATCH ->
+                                    R.string.translation_model_download_error_checksum
+
+                                OfficialModelInstaller.Error.CONVERSION_FAILED ->
+                                    R.string.translation_model_download_error_convert
+
+                                OfficialModelInstaller.Error.INVALID_MODEL ->
+                                    R.string.translation_model_download_error_invalid
+
+                                OfficialModelInstaller.Error.DOWNLOAD_FAILED,
+                                OfficialModelInstaller.Error.STORAGE ->
+                                    R.string.translation_model_download_error
+                            },
+                        ),
+                    )
+                }
+            } catch (error: Throwable) {
+                Timber.e(error, "Unexpected official translation model installation failure")
+                if (!isDestroyed) {
+                    setStatus(getString(R.string.translation_model_download_error))
+                }
+            } finally {
+                if (!isDestroyed) {
+                    setImporting(false)
+                    binding.importProgress.isIndeterminate = true
+                }
+            }
+        }
+    }
+
+    private fun updateOfficialProgress(progress: OfficialModelInstaller.Progress) {
+        binding.importProgress.isVisible = true
+        when (progress.phase) {
+            OfficialModelInstaller.Phase.DOWNLOADING -> {
+                binding.importProgress.isIndeterminate = progress.percent == null
+                progress.percent?.let { binding.importProgress.progress = it }
+                setStatus(
+                    getString(
+                        R.string.translation_model_download_progress,
+                        progress.percent ?: 0,
+                        formatFileSize(progress.downloadedBytes),
+                        formatFileSize(progress.totalBytes),
+                    ),
+                )
+            }
+
+            OfficialModelInstaller.Phase.CONVERTING -> {
+                binding.importProgress.isIndeterminate = progress.percent == null
+                progress.percent?.let { binding.importProgress.progress = it }
+                setStatus(
+                    getString(
+                        R.string.translation_model_converting_progress,
+                        progress.percent ?: 0,
+                    ),
+                )
+            }
+
+            OfficialModelInstaller.Phase.VERIFYING -> {
+                binding.importProgress.isIndeterminate = progress.percent == null
+                progress.percent?.let { binding.importProgress.progress = it }
+                setStatus(getString(R.string.translation_model_verifying))
             }
         }
     }
@@ -352,6 +456,7 @@ class ModelImportActivity : ComponentActivity() {
     private fun setImporting(importing: Boolean) {
         binding.importProgress.isVisible = importing
         binding.pickButton.isEnabled = !importing && !pickerOpen
+        binding.downloadButton.isEnabled = !importing && !pickerOpen
         if (importing) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {

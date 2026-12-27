@@ -35,13 +35,18 @@ android {
         localProperties.load(new FileInputStream(localPropertiesFile))
     }
 
+    def signingValue = { String key ->
+        localProperties[key] ?: System.getenv(key)
+    }
+    def releaseKeystore = signingValue('KEYSTORE_FILE')
+
     signingConfigs {
         release {
-            if (localProperties['KEYSTORE_FILE']) {
-                storeFile file(localProperties['KEYSTORE_FILE'])
-                storePassword localProperties['KEYSTORE_PASSWORD']
-                keyAlias localProperties['KEY_ALIAS']
-                keyPassword localProperties['KEY_PASSWORD']
+            if (releaseKeystore) {
+                storeFile file(releaseKeystore)
+                storePassword signingValue('KEYSTORE_PASSWORD')
+                keyAlias signingValue('KEY_ALIAS')
+                keyPassword signingValue('KEY_PASSWORD')
             }
         }
     }

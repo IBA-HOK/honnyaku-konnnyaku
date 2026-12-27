@@ -73,3 +73,8 @@
 
 # Pure-C++ ARM NEON JNI engine used by the offline KanaTypoCorrector.
 -keep class com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoNativeEngine { *; }
+
+# JNI bridge and progress callback used by the microPLaMo model converter.
+-keep class com.kazumaproject.markdownhelperkeyboard.translation.P3QConverter { *; }
+-keep interface com.kazumaproject.markdownhelperkeyboard.translation.P3QConverter$ConversionProgressListener { *; }
+-keep class com.kazumaproject.markdownhelperkeyboard.translation.MicroPlamo { *; }

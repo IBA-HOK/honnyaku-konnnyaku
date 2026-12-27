@@ -19,9 +19,6 @@ on:
       - 'app/src/main/res/raw-ja/release_notes.json'
       - 'tools/release/**'
       - 'tools/classified-dictionaries/**'
-  push:
-    tags:
-      - 'v*'
 
 permissions:
   contents: write

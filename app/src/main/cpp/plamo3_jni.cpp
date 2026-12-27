@@ -185,6 +185,23 @@ struct CollectCtx {
     std::shared_ptr<CancelToken> token;
 };
 
+struct ConversionProgressCtx {
+    JNIEnv* env;
+    jobject listener;
+    jmethodID onProgress;
+};
+
+static void conversion_progress(int percent, const char* message, void* user_data) {
+    auto* ctx = static_cast<ConversionProgressCtx*>(user_data);
+    if (!ctx || !ctx->env || !ctx->listener || !ctx->onProgress) return;
+    if (ctx->env->ExceptionCheck()) return;
+    jstring text = ctx->env->NewStringUTF(message ? message : "");
+    if (!text) return;
+    ctx->env->CallVoidMethod(ctx->listener, ctx->onProgress, (jint)percent, text);
+    ctx->env->DeleteLocalRef(text);
+    if (ctx->env->ExceptionCheck()) ctx->env->ExceptionClear();
+}
+
 static int collect_token(const char* piece, void* user_data) {
     auto* cc = static_cast<CollectCtx*>(user_data);
     if (!cc) return 0;
@@ -314,6 +331,61 @@ Java_com_kazumaproject_markdownhelperkeyboard_translation_MicroPlamo_nativeIsCpu
 #else
     // arm64-v8a is feature-gated above; the x86_64 emulator fallback builds
     // without the ARM ISA flags and uses the portable scalar/SSE path.
+    return JNI_TRUE;
+#endif
+}
+
+JNIEXPORT jint JNICALL
+Java_com_kazumaproject_markdownhelperkeyboard_translation_P3QConverter_nativeConvertSafetensors(
+    JNIEnv* env, jobject,
+    jstring jsafetensors, jstring jtokenizer, jstring jconfig, jstring joutput,
+    jobject listener
+) {
+    if (!jsafetensors || !jtokenizer || !jconfig || !joutput) return -1;
+    const char* safetensors = env->GetStringUTFChars(jsafetensors, nullptr);
+    const char* tokenizer = env->GetStringUTFChars(jtokenizer, nullptr);
+    const char* config = env->GetStringUTFChars(jconfig, nullptr);
+    const char* output = env->GetStringUTFChars(joutput, nullptr);
+    if (!safetensors || !tokenizer || !config || !output) {
+        if (safetensors) env->ReleaseStringUTFChars(jsafetensors, safetensors);
+        if (tokenizer) env->ReleaseStringUTFChars(jtokenizer, tokenizer);
+        if (config) env->ReleaseStringUTFChars(jconfig, config);
+        if (output) env->ReleaseStringUTFChars(joutput, output);
+        return -1;
+    }
+
+    ConversionProgressCtx progress{env, listener, nullptr};
+    if (listener) {
+        jclass listenerClass = env->GetObjectClass(listener);
+        if (listenerClass) {
+            progress.onProgress = env->GetMethodID(listenerClass, "onProgress", "(ILjava/lang/String;)V");
+            env->DeleteLocalRef(listenerClass);
+        }
+    }
+    const int result = plamo3_convert_safetensors(
+        safetensors,
+        tokenizer,
+        config,
+        output,
+        listener ? conversion_progress : nullptr,
+        &progress
+    );
+    env->ReleaseStringUTFChars(jsafetensors, safetensors);
+    env->ReleaseStringUTFChars(jtokenizer, tokenizer);
+    env->ReleaseStringUTFChars(jconfig, config);
+    env->ReleaseStringUTFChars(joutput, output);
+    return (jint)result;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_kazumaproject_markdownhelperkeyboard_translation_P3QConverter_nativeIsCpuSupported(
+    JNIEnv*, jobject
+) {
+#if defined(__aarch64__) && defined(__linux__)
+    const unsigned long hwcap = getauxval(AT_HWCAP);
+    const unsigned long required = HWCAP_ASIMDDP | HWCAP_FPHP | HWCAP_ASIMDHP;
+    return (hwcap & required) == required ? JNI_TRUE : JNI_FALSE;
+#else
     return JNI_TRUE;
 #endif
 }

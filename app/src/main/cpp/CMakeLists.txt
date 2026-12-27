@@ -64,6 +64,7 @@ if(ANDROID_ABI STREQUAL "arm64-v8a" OR ANDROID_ABI STREQUAL "x86_64")
     add_library(plamo3_nano SHARED
         plamo3_jni.cpp
         plamo3_nano.cpp
+        plamo3_convert.cpp
     )
 
     target_include_directories(plamo3_nano PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
